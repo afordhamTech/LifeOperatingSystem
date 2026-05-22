@@ -4,31 +4,32 @@
 
 **Goal:** Build `src/lib/mcat/` — the unified MCAT data service: pure domain logic, the Supabase repository, the `getMcatControlCenterSnapshot` read model, the materialization payload builder, and the one-time Foundation OS decomposition — then run the decomposition.
 
-**Architecture:** Pure logic (`foundation`, `phase-0-template`, `plan`, `snapshot`, `materialize`, `decompose`) is unit-tested with vitest. `repository.ts` is the only file that touches Supabase for MCAT — table reads plus the six RPCs from Step 1. The existing `mcat-foundation.ts`, `mcat-phase-0-template.ts`, `mcat-plan-occurrences.ts` and their tests move into `src/lib/mcat/`; localStorage persistence is dropped (spec §5: Supabase is the source of truth).
+**Architecture:** Pure logic (`foundation`, `phase-0-template`, `plan`, `snapshot`, `materialize`, `decompose`) is unit-tested with vitest. `repository.ts` is the only file that touches Supabase for MCAT — table reads plus the six RPCs from Step 1. The repository owns Supabase I/O, the snapshot owns read derivation, the materializer owns task-payload shape; no later UI or prompt layer invents its own MCAT truth. The existing `mcat-foundation.ts`, `mcat-phase-0-template.ts`, `mcat-plan-occurrences.ts` and their tests move into `src/lib/mcat/`; the Foundation OS localStorage API is removed (spec §5).
 
-**Tech Stack:** TypeScript, vitest, `@supabase/supabase-js`.
+**Tech Stack:** TypeScript, vitest, `@supabase/supabase-js`, `tsx` (for the decomposition script).
 
-**Spec:** `docs/superpowers/specs/2026-05-21-mcat-control-center-design.md` — implements §12 step 2 (and §4.5 decomposition, §5, §6, §8).
+**Spec:** `docs/superpowers/specs/2026-05-21-mcat-control-center-design.md` — implements §12 step 2 (and §4.5, §5, §6, §7, §8, §14).
 
-**Depends on:** Step 1 (`docs/superpowers/plans/2026-05-22-mcat-step-1-schema.md`) — the four tables and six RPCs must already exist.
+**Depends on:** Step 1 (`docs/superpowers/plans/2026-05-22-mcat-step-1-schema.md`) — the four tables, the `universal_tasks.mcat_occurrence_id` column, and the six RPCs must already exist.
 
 ---
 
 ## Conventions for this plan
 
-- Standard TDD per task: write the failing test → run it (expect fail) → implement → run it (expect pass) → commit. Pure-logic tasks follow this exactly; "move" tasks (relocating an existing file) verify with `npm run typecheck` instead.
-- Test files sit next to their module: `src/lib/mcat/snapshot.test.ts` etc. Run a single file with `npx vitest run <path>`.
-- Imports use the `@/` alias (e.g. `@/lib/mcat/types`).
+- Standard TDD per task: write the failing test → run it (expect fail) → implement → run it (expect pass) → commit. "Move" tasks (relocating an existing file) verify with `npm run typecheck` instead.
+- Test files sit next to their module: `src/lib/mcat/snapshot.test.ts` etc. Run one file with `npx vitest run <path>`.
+- Imports use the `@/` alias.
 - The repository never imports React. The hook/components (Step 3) consume it.
-- "today" is always `toDateKey()` from `@/lib/date-helpers` — never `new Date().toISOString().slice(0,10)` (spec §14.3).
+- **"today" is always `toDateKey()` from `@/lib/date-helpers`** — never `new Date().toISOString().slice(0,10)`. No MCAT date math may pass through UTC midnight (spec §14.3).
+- **Why the legacy page is replaced first (Task 2):** the 3233-line `McatFoundationPage.tsx` depends on the Foundation OS localStorage API (`loadMcatFoundationState` etc.). Task 6 removes that API, which would break the page's typecheck. Task 2 swaps the page for a compiling placeholder so the refactor stays green; Step 3 of the rebuild builds the real page. Between Step 2 and Step 3 the `/mcat` route shows the placeholder — expected for an in-progress rebuild.
 
 ---
 
 ## Task 1: Preflight — verify Step 1 schema is deployed
 
-- [ ] **Step 1: Verify the Step 1 tables, columns, and RPCs exist**
+- [ ] **Step 1: Verify Step 1 tables, RPCs, and the materializer's columns exist**
 
-Use the `execute_sql` MCP tool. Each returned row is a **missing** Step 1 object — expected result is **zero rows**:
+Use the `execute_sql` MCP tool. Each returned row is a **missing** dependency — expected result is **zero rows**:
 
 ```sql
 select 'missing table: ' || v.t as issue
@@ -38,44 +39,170 @@ where not exists (
   where table_schema='public' and table_name=v.t
 )
 union all
-select 'missing column: universal_tasks.mcat_occurrence_id'
-where not exists (
-  select 1 from information_schema.columns
-  where table_schema='public' and table_name='universal_tasks'
-    and column_name='mcat_occurrence_id'
-)
-union all
 select 'missing function: ' || v.f
 from (values ('mcat_seed_phase0'),('mcat_start_occurrence'),('mcat_mark_done'),
              ('mcat_log_session'),('mcat_skip_occurrence'),('mcat_move_occurrence')) v(f)
-where not exists (select 1 from pg_proc where proname = v.f);
+where not exists (select 1 from pg_proc where proname = v.f)
+union all
+-- Every field buildOccurrenceTaskRow writes must be a real universal_tasks column.
+select 'missing universal_tasks column: ' || v.c
+from (values
+  ('mcat_occurrence_id'),('template_key'),('template_day_index'),
+  ('template_week_index'),('template_phase'),('generated_from'),('task_type'),
+  ('estimated_minutes'),('priority'),('consequence_level'),('daily_role'),
+  ('source'),('status'),('due_date'),('created_at'),('updated_at')
+) v(c)
+where not exists (
+  select 1 from information_schema.columns
+  where table_schema='public' and table_name='universal_tasks' and column_name=v.c
+);
 ```
 
-Expected: **0 rows**. If anything is missing, stop and complete Step 1 first.
+Expected: **0 rows**. Every field the materializer (Task 12) writes is a real column — if any row returns, Step 1 is incomplete; stop and finish it. (No materializer field is metadata-only, so `buildOccurrenceTaskRow` never produces a row shape Supabase cannot store; the JSON-only data lives inside the real `generated_from` column.)
 
 - [ ] **Step 2: Confirm the TypeScript baseline is green**
 
 Run: `npm run typecheck` — expected: exits 0.
 Run: `npm test` — expected: the existing suite passes.
 
-This task writes no files and produces no commit — it gates the start of Step 2.
+This task writes no files and produces no commit.
 
 ---
 
-## Task 2: Create `src/lib/mcat/types.ts`
+## Task 2: Replace the legacy MCAT page with a placeholder
+
+The legacy page is fully replaced in Step 3. Swap it now so the Task 3–14 refactor does not break the build (see Conventions).
+
+**Files:**
+- Overwrite: `src/pages/McatFoundationPage.tsx`
+
+- [ ] **Step 1: Replace the file contents**
+
+Overwrite `src/pages/McatFoundationPage.tsx` entirely with:
+
+```tsx
+// Placeholder during the MCAT Study Control Center rebuild (spec §12).
+// The full page is built in Step 3 of the rebuild.
+export default function McatFoundationPage() {
+  return (
+    <div className="space-y-4 animate-in fade-in duration-500">
+      <h1 className="text-lg font-semibold text-foreground">MCAT</h1>
+      <p className="text-sm text-muted-foreground">
+        The MCAT control center is being rebuilt. Full functionality returns
+        shortly.
+      </p>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 2: Verify**
+
+Run: `npm run typecheck`
+Expected: exits 0 — the placeholder imports nothing from the modules about to move.
+
+Run: `npm run lint`
+Expected: exits 0.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add src/pages/McatFoundationPage.tsx
+git commit -m "refactor(mcat): replace legacy page with rebuild placeholder"
+```
+
+---
+
+## Task 3: Add `mcat_occurrence_id` to the Task model
+
+The durable occurrence→task link is the DB column `universal_tasks.mcat_occurrence_id` (spec §7). The `Task` model must preserve it as a first-class field so the snapshot can match a task to its occurrence without depending on `generated_from` (spec §8 derivation; amendment).
+
+**Files:**
+- Modify: `src/lib/task-system.ts`
+- Modify: `src/lib/lifeee-persistence.ts`
+
+- [ ] **Step 1: Add the field to the `Task` type**
+
+In `src/lib/task-system.ts`, in the `Task` type, add after `routine_occurrence_index?: number | null;`:
+
+```typescript
+  mcat_occurrence_id?: string | null;
+```
+
+- [ ] **Step 2: Normalize it**
+
+In `src/lib/task-system.ts`, in `normalizeTask`, add after the `routine_occurrence_index:` line in the constructed `task` object:
+
+```typescript
+    mcat_occurrence_id: raw.mcat_occurrence_id ?? null,
+```
+
+- [ ] **Step 3: Add it to the row type and both mappers**
+
+In `src/lib/lifeee-persistence.ts`:
+
+In `UniversalTaskRow`, add after `routine_occurrence_index?: number | null;`:
+```typescript
+  mcat_occurrence_id?: string | null;
+```
+
+In `taskToRow`, add after the `routine_occurrence_index:` line:
+```typescript
+    mcat_occurrence_id: task.mcat_occurrence_id ?? null,
+```
+
+In `rowToTask`, add inside the `normalizeTask({ ... })` call after `routine_occurrence_index:`:
+```typescript
+    mcat_occurrence_id: row.mcat_occurrence_id ?? null,
+```
+
+- [ ] **Step 4: Verify**
+
+Run: `npm run typecheck`
+Expected: exits 0.
+
+Run: `npm test`
+Expected: existing suite passes (additive field, no behavior change).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/lib/task-system.ts src/lib/lifeee-persistence.ts
+git commit -m "feat(mcat): preserve mcat_occurrence_id on the Task model"
+```
+
+---
+
+## Task 4: Create `src/lib/mcat/types.ts`
+
+Owns the shared `McatPlanInstance` type (so `repository.ts` and `types.ts` have no circular dependency, amendment 1), the snapshot types, and `McatTodayCommand` (amendment 6).
 
 **Files:**
 - Create: `src/lib/mcat/types.ts`
 
 - [ ] **Step 1: Write the types module**
 
-Create `src/lib/mcat/types.ts`. The domain types are re-exported from the moved modules (Tasks 3–5); this file owns only the **snapshot** types (spec §8) and the repository's raw-input type.
+Create `src/lib/mcat/types.ts`:
 
 ```typescript
 import type { McatTopic, McatSession, McatErrorLog, CarsEntry } from "@/lib/mcat/foundation";
 import type { McatPlanOccurrence } from "@/lib/mcat/plan";
-import type { McatPlanInstance } from "@/lib/mcat/repository";
 import type { Task } from "@/lib/task-system";
+
+// Shared schema/domain type — defined here so repository.ts and types.ts do
+// not form an import cycle (amendment 1).
+export type McatPlanInstance = {
+  id: string;
+  user_id: string;
+  template_key: string;
+  phase_name: string;
+  seed_start_date: string;
+  seed_end_date: string;
+  total_planned_minutes: number;
+  status: string;
+  created_at: string;
+  updated_at: string;
+};
 
 export type McatControlCenterStatus =
   | "unauthenticated"
@@ -102,6 +229,24 @@ export type McatPlanState = {
   explanation: string;
 };
 
+export type McatTodayCommandState =
+  | "unseeded"
+  | "ready"
+  | "overdue"
+  | "in_progress"
+  | "completed_needs_logging"
+  | "completed_logged";
+
+export type McatTodayCommand = {
+  label: string;
+  description: string;
+  primaryAction: string;
+  estimatedMinutes: number | null;
+  topic: string | null;
+  learningType: string | null;
+  state: McatTodayCommandState;
+};
+
 export type McatWeeklyProgress = {
   weekIndex: number | null;
   daysScheduled: number;
@@ -118,6 +263,7 @@ export type McatWeeklyProgress = {
 export type McatTodaySlice = {
   occurrence: McatPlanOccurrence | null;
   committedTask: Task | null;
+  command: McatTodayCommand;
   hasActiveSession: boolean;
   hasLoggedToday: boolean;
 };
@@ -155,21 +301,21 @@ export type McatSnapshotInput = {
 };
 ```
 
-- [ ] **Step 2: Verify it typechecks**
+- [ ] **Step 2: Verify**
 
 Run: `npm run typecheck`
-Expected: fails only with "Cannot find module '@/lib/mcat/foundation'" / `plan` / `repository` — those modules arrive in Tasks 3–5 and 8. No other errors. (If the worker prefers a clean check, do this task after Tasks 3–5 and 8; the import targets are unchanged either way.)
+Expected: fails only with "Cannot find module '@/lib/mcat/foundation'" / `plan` — those arrive in Tasks 5–7. No other errors.
 
 - [ ] **Step 3: Commit**
 
 ```bash
 git add src/lib/mcat/types.ts
-git commit -m "feat(mcat): add data-service snapshot types"
+git commit -m "feat(mcat): add data-service shared and snapshot types"
 ```
 
 ---
 
-## Task 3: Move the Phase 0 template into `src/lib/mcat/`
+## Task 5: Move the Phase 0 template into `src/lib/mcat/`
 
 `src/lib/mcat-phase-0-template.ts` is pure and unchanged. Relocate it.
 
@@ -186,20 +332,16 @@ git mv src/lib/mcat-phase-0-template.test.ts src/lib/mcat/phase-0-template.test.
 
 - [ ] **Step 2: Update import paths**
 
-In `src/lib/mcat/phase-0-template.ts`, the import `from "@/lib/task-system"` is unchanged (absolute alias). No edits needed inside the file.
+In `src/lib/mcat/phase-0-template.test.ts`, change the relative import `from "./mcat-phase-0-template"` to `from "./phase-0-template"`.
 
-In `src/lib/mcat/phase-0-template.test.ts`, change any relative import `from "./mcat-phase-0-template"` to `from "./phase-0-template"`.
-
-Find every other file that imports the old path and update it:
-
-Run: `grep -rl "mcat-phase-0-template" src --include="*.ts" --include="*.tsx"`
-For each result, replace `@/lib/mcat-phase-0-template` with `@/lib/mcat/phase-0-template` (and any `./mcat-phase-0-template` with the correct relative path).
+Find every other importer and update it:
+Run: `grep -rln "mcat-phase-0-template" src --include="*.ts" --include="*.tsx"`
+For each result, replace `@/lib/mcat-phase-0-template` with `@/lib/mcat/phase-0-template`.
 
 - [ ] **Step 3: Verify**
 
 Run: `npx vitest run src/lib/mcat/phase-0-template.test.ts`
-Expected: PASS — all existing template tests pass at the new path.
-
+Expected: PASS.
 Run: `npm run typecheck`
 Expected: exits 0.
 
@@ -212,13 +354,14 @@ git commit -m "refactor(mcat): move phase-0 template into lib/mcat"
 
 ---
 
-## Task 4: Move Foundation logic into `src/lib/mcat/foundation.ts`
+## Task 6: Move Foundation logic into `src/lib/mcat/foundation.ts`
 
-`src/lib/mcat-foundation.ts` moves to `src/lib/mcat/foundation.ts` with its **localStorage functions removed** (spec §5 — Supabase is the source of truth). Persistence moves to `repository.ts` (Task 8).
+Moves `mcat-foundation.ts`, removes the localStorage API (spec §5), and applies three domain-type extensions the data service needs (amendments 4, 8, 11).
 
 **Files:**
 - Move: `src/lib/mcat-foundation.ts` → `src/lib/mcat/foundation.ts`
-- Modify: `src/lib/mcat/foundation.ts` — remove localStorage functions
+- Modify: `src/lib/mcat/foundation.ts`
+- Modify: `src/hooks/useCanonicalPromptContext.ts`
 
 - [ ] **Step 1: Move the file**
 
@@ -228,41 +371,55 @@ git mv src/lib/mcat-foundation.ts src/lib/mcat/foundation.ts
 
 - [ ] **Step 2: Remove the localStorage persistence functions**
 
-In `src/lib/mcat/foundation.ts`, delete these declarations and their bodies entirely: `STORAGE_KEY`, `ACTIVE_SESSION_KEY`, `loadActiveSession`, `saveActiveSession`, `loadMcatFoundationState`, `saveMcatFoundationState`.
+In `src/lib/mcat/foundation.ts`, delete entirely: `STORAGE_KEY`, `ACTIVE_SESSION_KEY`, `loadActiveSession`, `saveActiveSession`, `loadMcatFoundationState`, `saveMcatFoundationState`. Keep everything else — constants, all types, and all pure functions (`getSeedMcatTopics`, `createDefaultMcatFoundationState`, `normalizeMcatFoundationState`, `normalizeActiveMcatSession`, `activeSessionElapsedMs`, `applyMcatSrsReview`, `getMcatSummary`, `scoreMcatTopic`, `getFoundationProgress`, `getStudyStreak`, the series functions, etc.).
 
-Keep everything else: the constants (`MCAT_TOPIC_STATUSES`, `MCAT_PRIORITY_LABELS`, `MCAT_ERROR_TYPES`, `CARS_ERROR_TYPES`, prompt strings), all types (`McatTopic`, `McatSession`, `McatErrorLog`, `CarsEntry`, `McatFoundationState`, `ActiveMcatSession`, `McatSummary`, etc.), and all pure functions (`getSeedMcatTopics`, `createDefaultMcatFoundationState`, `normalizeMcatFoundationState`, `normalizeActiveMcatSession`, `activeSessionElapsedMs`, `applyMcatSrsReview`, `getMcatSummary`, `scoreMcatTopic`, the `getDailyMinutesSeries` / `getWeeklyAccuracySeries` / `getMistakeBreakdown` series, `getStudyStreak`, `getFoundationProgress`, etc.).
+- [ ] **Step 3: Extend `McatSession` — nullable confidence + occurrence link**
 
-`normalizeActiveMcatSession` and `activeSessionElapsedMs` stay — the timer still exists; only its localStorage read/write is gone.
+In `src/lib/mcat/foundation.ts`, in the `McatSession` type:
+- change `confidenceBefore: number;` to `confidenceBefore: number | null;`
+- change `confidenceAfter: number;` to `confidenceAfter: number | null;`
+- add `occurrenceId?: string | null;`
 
-- [ ] **Step 3: Repoint importers**
+(Amendment 8: a null DB confidence must not be coerced to `0` — `0` is not a valid 1–10 confidence. Amendment 4: the snapshot needs the session→occurrence link for `needsLogging`.)
 
-Run: `grep -rl "lib/mcat-foundation" src --include="*.ts" --include="*.tsx"`
-For each result other than the page (the page is rebuilt in Step 3), replace `@/lib/mcat-foundation` with `@/lib/mcat/foundation`. Known importer: `src/hooks/useCanonicalPromptContext.ts` — it imports `getMcatDailyNextMove` and `loadMcatFoundationState`. Update the path now; `loadMcatFoundationState` no longer exists, so that import will error — leave that error for Step 5 of the rebuild (the AI export plan) which rewrites that hook. To keep this task's gate green, temporarily change `useCanonicalPromptContext.ts` to stop calling `loadMcatFoundationState`: replace its `mcatSummary` block with `const mcatSummary: string | undefined = undefined;` and remove the now-unused imports. Plan 5 restores it properly.
+- [ ] **Step 4: Extend `McatErrorLog` — created_at**
 
-- [ ] **Step 4: Verify**
+In the `McatErrorLog` type, add `createdAt?: string | null;` (amendment 11 — `recentErrors` ranks by `created_at`, spec §14.6).
 
-Run: `npm run typecheck`
-Expected: exits 0.
+- [ ] **Step 5: Repoint importers and stub the prompt hook**
 
-Run: `npm test`
-Expected: existing suite passes (any `mcat-foundation` test file is moved in Task 6).
+Run: `grep -rln "lib/mcat-foundation" src --include="*.ts" --include="*.tsx"`
+For each result, replace `@/lib/mcat-foundation` with `@/lib/mcat/foundation`.
 
-- [ ] **Step 5: Commit**
+`src/hooks/useCanonicalPromptContext.ts` imports `getMcatDailyNextMove` and `loadMcatFoundationState`. `loadMcatFoundationState` no longer exists. Step 5 of the rebuild rewrites this hook properly; to keep this task's gate green, edit `useCanonicalPromptContext.ts` now: remove the `getMcatDailyNextMove` / `loadMcatFoundationState` imports, and replace the entire `// ── MCAT ──` block (the `try { ... } catch { ... }` that assigns `mcatSummary`) with:
+```typescript
+      // MCAT export is rebuilt in Step 5 of the MCAT rebuild.
+      const mcatSummary: string | undefined = undefined;
+```
+
+- [ ] **Step 6: Verify**
+
+Run: `npm run typecheck` — expected: exits 0.
+Run: `npm test` — expected: existing suite passes.
+
+If the confidence type change surfaces a type error, it will be inside `foundation.ts` itself or its tests (the legacy page is already a placeholder). Fix it at the exact site: a value read as a plain `number` becomes `number | null` — guard with `?? null` for storage or a `!= null` check before arithmetic. `getMcatSummary` and the series functions do not read `confidenceBefore`/`confidenceAfter`, so no change is expected there.
+
+- [ ] **Step 7: Commit**
 
 ```bash
 git add -A
-git commit -m "refactor(mcat): move foundation logic into lib/mcat, drop localStorage"
+git commit -m "refactor(mcat): move foundation into lib/mcat, drop localStorage, extend session/error types"
 ```
 
 ---
 
-## Task 5: Move the plan queue into `src/lib/mcat/plan.ts`
+## Task 7: Move the plan queue into `src/lib/mcat/plan.ts`
 
-`src/lib/mcat-plan-occurrences.ts` moves to `src/lib/mcat/plan.ts`. One behavior change: the move/reschedule function keeps the occurrence **actionable** (`status: "planned"`) instead of terminal `"moved"` (spec §14.1, amended).
+Moves `mcat-plan-occurrences.ts`; the reschedule function keeps the occurrence actionable (`status: "planned"`, spec §14.1).
 
 **Files:**
 - Move: `src/lib/mcat-plan-occurrences.ts` → `src/lib/mcat/plan.ts`
-- Modify: `src/lib/mcat/plan.ts` — `moveMcatPlanOccurrenceQueue`
+- Modify: `src/lib/mcat/plan.ts`
 
 - [ ] **Step 1: Move the file**
 
@@ -272,11 +429,11 @@ git mv src/lib/mcat-plan-occurrences.ts src/lib/mcat/plan.ts
 
 - [ ] **Step 2: Update the internal import**
 
-In `src/lib/mcat/plan.ts`, the import `from "@/lib/mcat-phase-0-template"` becomes `from "@/lib/mcat/phase-0-template"`. The `from "@/lib/task-system"` import is unchanged.
+In `src/lib/mcat/plan.ts`, change `from "@/lib/mcat-phase-0-template"` to `from "@/lib/mcat/phase-0-template"`.
 
 - [ ] **Step 3: Change `moveMcatPlanOccurrenceQueue` to keep the occurrence actionable**
 
-Find `moveMcatPlanOccurrenceQueue`. Its `movedOccurrence` currently sets `status: "moved"`. Replace the constructed occurrence so the status returns to `"planned"`:
+In `moveMcatPlanOccurrenceQueue`, replace the `movedOccurrence` constant so the status returns to `"planned"`:
 
 ```typescript
   const movedOccurrence: McatPlanOccurrence = {
@@ -287,12 +444,10 @@ Find `moveMcatPlanOccurrenceQueue`. Its `movedOccurrence` currently sets `status
   };
 ```
 
-A rescheduled occurrence stays in the queue and is still caught by overdue detection on its new date; `moved_from_date` records the original date (spec §14.1).
-
 - [ ] **Step 4: Repoint importers**
 
-Run: `grep -rl "mcat-plan-occurrences" src --include="*.ts" --include="*.tsx"`
-For each result other than the page, replace `@/lib/mcat-plan-occurrences` with `@/lib/mcat/plan`. Known importer: `src/lib/lifeee-persistence.ts` imports `normalizeMcatPlanOccurrence` and types — update that path.
+Run: `grep -rln "mcat-plan-occurrences" src --include="*.ts" --include="*.tsx"`
+For each result, replace `@/lib/mcat-plan-occurrences` with `@/lib/mcat/plan`. Known importer: `src/lib/lifeee-persistence.ts`.
 
 - [ ] **Step 5: Verify**
 
@@ -308,28 +463,27 @@ git commit -m "refactor(mcat): move plan queue into lib/mcat, keep rescheduled o
 
 ---
 
-## Task 6: Move and fix the existing MCAT tests
+## Task 8: Move and fix the existing MCAT tests
 
 **Files:**
 - Move: `src/lib/mcat-plan-occurrences.test.ts` → `src/lib/mcat/plan.test.ts`
-- Move (if present): any `src/lib/mcat-foundation*.test.ts` → `src/lib/mcat/foundation.test.ts`
+- Move (if present): a `src/lib/mcat-foundation*.test.ts` → `src/lib/mcat/foundation.test.ts`
 
 - [ ] **Step 1: Find and move the test files**
 
-Run: `ls src/lib/mcat-*.test.ts src/lib/mcat-plan-occurrences.test.ts 2>/dev/null`
-For each found (other than the already-moved `phase-0-template.test.ts`):
+Run: `ls src/lib/mcat-*.test.ts 2>/dev/null`
 ```bash
 git mv src/lib/mcat-plan-occurrences.test.ts src/lib/mcat/plan.test.ts
 ```
-(Repeat the `git mv` for a foundation test file if one exists, to `src/lib/mcat/foundation.test.ts`.)
+(Repeat `git mv` for a foundation test file if one exists → `src/lib/mcat/foundation.test.ts`.)
 
 - [ ] **Step 2: Update import paths inside the moved tests**
 
-In `src/lib/mcat/plan.test.ts`, change the import of the module under test to `from "./plan"`, and any `from "./mcat-phase-0-template"` to `from "./phase-0-template"`.
+In `src/lib/mcat/plan.test.ts`, change the module-under-test import to `from "./plan"` and any `from "./mcat-phase-0-template"` to `from "./phase-0-template"`.
 
 - [ ] **Step 3: Update the move-occurrence assertion**
 
-In `src/lib/mcat/plan.test.ts`, find the test covering `moveMcatPlanOccurrenceQueue`. Any assertion expecting `status` to equal `"moved"` after a move must now expect `"planned"`. If no such assertion exists, add this test:
+In `src/lib/mcat/plan.test.ts`, any assertion expecting `status === "moved"` after `moveMcatPlanOccurrenceQueue` must expect `"planned"`. If no such test exists, add:
 
 ```typescript
 test("moveMcatPlanOccurrenceQueue keeps the occurrence actionable on the new date", () => {
@@ -363,9 +517,9 @@ git commit -m "test(mcat): move MCAT tests into lib/mcat, assert reschedule keep
 
 ---
 
-## Task 7: Create `src/lib/mcat/decompose.ts` (Foundation OS blob → tables)
+## Task 9: Create `src/lib/mcat/decompose.ts`
 
-A pure function that turns a stored `mcat_foundation_states.state` blob into rows for the four normalized tables (spec §4.5). Only topics with non-default progress produce a row (spec §6).
+A pure transform: `mcat_foundation_states.state` blob → rows for the four normalized tables (spec §4.5). A topic emits a row when **any** mutable field differs from its code-seed default (amendment 7).
 
 **Files:**
 - Create: `src/lib/mcat/decompose.ts`
@@ -389,19 +543,26 @@ describe("decomposeFoundationState", () => {
     expect(result.carsEntries).toEqual([]);
   });
 
-  test("only topics with real progress become rows", () => {
+  test("a topic differing in ANY mutable field becomes a row", () => {
     const state = createDefaultMcatFoundationState();
-    state.topics[0] = {
-      ...state.topics[0],
+    // change only ease_factor — a field a naive check would miss
+    state.topics[0] = { ...state.topics[0], easeFactor: 2.1 };
+    const result = decomposeFoundationState(state);
+    expect(result.topics).toHaveLength(1);
+    expect(result.topics[0].topic_id).toBe(state.topics[0].id);
+    expect(result.topics[0].ease_factor).toBe(2.1);
+  });
+
+  test("question-count progress becomes a row", () => {
+    const state = createDefaultMcatFoundationState();
+    state.topics[1] = {
+      ...state.topics[1],
       status: "Reviewed",
       questionsAttempted: 8,
       questionsCorrect: 6,
     };
     const result = decomposeFoundationState(state);
-    expect(result.topics).toHaveLength(1);
-    expect(result.topics[0].topic_id).toBe(state.topics[0].id);
-    expect(result.topics[0].questions_attempted).toBe(8);
-    expect(result.topics[0].status).toBe("Reviewed");
+    expect(result.topics.map((t) => t.topic_id)).toContain(state.topics[1].id);
   });
 
   test("sessions, errors, and CARS entries all decompose", () => {
@@ -441,7 +602,11 @@ Expected: FAIL — `Cannot find module './decompose'`.
 Create `src/lib/mcat/decompose.ts`:
 
 ```typescript
-import type { McatFoundationState, McatTopic } from "@/lib/mcat/foundation";
+import {
+  getSeedMcatTopics,
+  type McatFoundationState,
+  type McatTopic,
+} from "@/lib/mcat/foundation";
 
 export type DecomposedTopicRow = {
   topic_id: string;
@@ -499,16 +664,17 @@ export type DecomposedFoundationState = {
   carsEntries: DecomposedCarsRow[];
 };
 
-// A topic is "touched" when it carries real user progress (spec §6).
-function topicHasProgress(topic: McatTopic): boolean {
-  return (
-    topic.status !== "Not learned yet" ||
-    topic.questionsAttempted > 0 ||
-    topic.questionsCorrect > 0 ||
-    topic.flashcardsDue > 0 ||
-    Boolean(topic.lastReviewed) ||
-    Boolean(topic.lastRetested)
-  );
+// The 14 mutable topic fields (spec §6 / §1 lock item 7).
+const MUTABLE_TOPIC_KEYS: (keyof McatTopic)[] = [
+  "status", "weakness", "retestUrgency", "questionsAttempted", "questionsCorrect",
+  "explanationConfidence", "retestSuccess", "flashcardsDue", "lastReviewed",
+  "lastRetested", "nextReviewDate", "intervalDays", "easeFactor", "lastReviewedAt",
+];
+
+// A topic is migrated when ANY mutable field differs from its code-seed
+// default — compared against the seed, not a hardcoded subset (amendment 7).
+function topicDiffersFromSeed(topic: McatTopic, seed: McatTopic): boolean {
+  return MUTABLE_TOPIC_KEYS.some((key) => topic[key] !== seed[key]);
 }
 
 function topicToRow(topic: McatTopic): DecomposedTopicRow {
@@ -534,10 +700,18 @@ function topicToRow(topic: McatTopic): DecomposedTopicRow {
 export function decomposeFoundationState(
   state: McatFoundationState,
 ): DecomposedFoundationState {
+  const seedById = new Map(getSeedMcatTopics().map((t) => [t.id, t]));
   return {
-    topics: state.topics.filter(topicHasProgress).map(topicToRow),
+    // A blob topic with no matching seed cannot be rendered (catalog is
+    // code-owned, spec §6) and is skipped — the live data has no such topics.
+    topics: state.topics
+      .filter((topic) => {
+        const seed = seedById.get(topic.id);
+        return seed ? topicDiffersFromSeed(topic, seed) : false;
+      })
+      .map(topicToRow),
     sessions: state.sessions.map((s) => ({
-      occurrence_id: null,
+      occurrence_id: s.occurrenceId ?? null,
       date: s.date,
       topic_id: s.topicId,
       minutes: s.minutes,
@@ -571,7 +745,7 @@ export function decomposeFoundationState(
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npx vitest run src/lib/mcat/decompose.test.ts`
-Expected: PASS — all three tests green.
+Expected: PASS — all four tests green.
 
 - [ ] **Step 5: Commit**
 
@@ -582,21 +756,26 @@ git commit -m "feat(mcat): add decomposeFoundationState transform"
 
 ---
 
-## Task 8: Create `src/lib/mcat/repository.ts` — reads and mappers
+## Task 10: Create `src/lib/mcat/repository.ts` — reads, mappers, and merge
 
-The repository owns all MCAT Supabase I/O. This task adds the table reads (the merge contract from spec §6) and row mappers; Task 9 adds the RPC callers.
+The repository owns all MCAT Supabase I/O. Row→domain mappers are **named exported pure functions** so they can be unit-tested directly (amendment 13). MCAT tasks are fetched by the durable `mcat_occurrence_id` link, not by `source` (amendment 3).
 
 **Files:**
 - Create: `src/lib/mcat/repository.ts`
 - Test: `src/lib/mcat/repository.test.ts`
 
-- [ ] **Step 1: Write the failing test for the topic merge contract**
+- [ ] **Step 1: Write the failing tests for the pure mappers and merge**
 
 Create `src/lib/mcat/repository.test.ts`:
 
 ```typescript
 import { describe, expect, test } from "vitest";
-import { mergeTopicRows } from "./repository";
+import {
+  mergeTopicRows,
+  mapSessionRow,
+  mapErrorRow,
+  mapCarsRow,
+} from "./repository";
 import { getSeedMcatTopics } from "./foundation";
 
 describe("mergeTopicRows (topic merge contract, spec §6)", () => {
@@ -608,32 +787,20 @@ describe("mergeTopicRows (topic merge contract, spec §6)", () => {
   });
 
   test("a stored row overlays only the mutable fields", () => {
-    const seed = getSeedMcatTopics();
-    const target = seed[0];
+    const target = getSeedMcatTopics()[0];
     const merged = mergeTopicRows([
       {
-        topic_id: target.id,
-        status: "Reviewed",
-        weakness: 9,
-        retest_urgency: 7,
-        questions_attempted: 12,
-        questions_correct: 9,
-        explanation_confidence: 6,
-        retest_success: 5,
-        flashcards_due: 3,
-        last_reviewed: "2026-05-01",
-        last_retested: "2026-05-02",
-        next_review_date: "2026-05-09",
-        interval_days: 7,
-        ease_factor: 2.4,
-        last_reviewed_at: "2026-05-01T12:00:00.000Z",
+        topic_id: target.id, status: "Reviewed", weakness: 9, retest_urgency: 7,
+        questions_attempted: 12, questions_correct: 9, explanation_confidence: 6,
+        retest_success: 5, flashcards_due: 3, last_reviewed: "2026-05-01",
+        last_retested: "2026-05-02", next_review_date: "2026-05-09",
+        interval_days: 7, ease_factor: 2.4, last_reviewed_at: "2026-05-01T12:00:00.000Z",
       },
     ]);
     const row = merged.find((t) => t.id === target.id)!;
     expect(row.status).toBe("Reviewed");
     expect(row.weakness).toBe(9);
     expect(row.questionsAttempted).toBe(12);
-    // static fields stay code-derived
     expect(row.unit).toBe(target.unit);
     expect(row.title).toBe(target.title);
     expect(row.priorityLabel).toBe(target.priorityLabel);
@@ -641,10 +808,42 @@ describe("mergeTopicRows (topic merge contract, spec §6)", () => {
   });
 
   test("an unknown stored topic_id is ignored (catalog is code-owned)", () => {
-    const merged = mergeTopicRows([
-      { topic_id: "no-such-topic", status: "Reviewed" } as never,
-    ]);
+    const merged = mergeTopicRows([{ topic_id: "no-such-topic", status: "Reviewed" }]);
     expect(merged.some((t) => t.id === "no-such-topic")).toBe(false);
+  });
+});
+
+describe("row mappers", () => {
+  test("mapSessionRow preserves occurrence_id and null confidence", () => {
+    const s = mapSessionRow({
+      id: "s1", date: "2026-05-01", topic_id: "t1", minutes: 35,
+      questions_attempted: 10, questions_correct: 7, confidence_before: null,
+      confidence_after: 6, mistake_types: ["Concept gap"], notes: "n",
+      flashcards_made: 5, occurrence_id: "occ-9",
+    });
+    expect(s.occurrenceId).toBe("occ-9");
+    expect(s.confidenceBefore).toBeNull();
+    expect(s.confidenceAfter).toBe(6);
+    expect(s.minutes).toBe(35);
+  });
+
+  test("mapErrorRow preserves created_at", () => {
+    const e = mapErrorRow({
+      id: "e1", date: "2026-05-01", topic_id: "t1", type: "Concept gap",
+      note: "n", resolved: true, created_at: "2026-05-01T08:00:00Z",
+    });
+    expect(e.createdAt).toBe("2026-05-01T08:00:00Z");
+    expect(e.resolved).toBe(true);
+  });
+
+  test("mapCarsRow maps arrays and counts", () => {
+    const c = mapCarsRow({
+      id: "c1", date: "2026-05-01", passages: 2, questions_attempted: 12,
+      questions_correct: 9, error_types: ["Tone miss"], minutes: 24,
+    });
+    expect(c.passages).toBe(2);
+    expect(c.errorTypes).toEqual(["Tone miss"]);
+    expect(c.minutes).toBe(24);
   });
 });
 ```
@@ -654,7 +853,7 @@ describe("mergeTopicRows (topic merge contract, spec §6)", () => {
 Run: `npx vitest run src/lib/mcat/repository.test.ts`
 Expected: FAIL — `Cannot find module './repository'`.
 
-- [ ] **Step 3: Write the repository reads and mappers**
+- [ ] **Step 3: Write the repository reads, mappers, and merge**
 
 Create `src/lib/mcat/repository.ts`:
 
@@ -664,12 +863,12 @@ import { rowToTask, type UniversalTaskRow } from "@/lib/lifeee-persistence";
 import { type Task } from "@/lib/task-system";
 import {
   getSeedMcatTopics,
+  normalizeActiveMcatSession,
   type McatTopic,
   type McatSession,
   type McatErrorLog,
   type CarsEntry,
   type ActiveMcatSession,
-  normalizeActiveMcatSession,
 } from "@/lib/mcat/foundation";
 import {
   normalizeMcatPlanOccurrence,
@@ -677,30 +876,20 @@ import {
   type McatPlanOccurrenceStatus,
 } from "@/lib/mcat/plan";
 import type { DecomposedTopicRow } from "@/lib/mcat/decompose";
-
-export type McatPlanInstance = {
-  id: string;
-  user_id: string;
-  template_key: string;
-  phase_name: string;
-  seed_start_date: string;
-  seed_end_date: string;
-  total_planned_minutes: number;
-  status: string;
-  created_at: string;
-  updated_at: string;
-};
-
-type McatTopicRow = DecomposedTopicRow;
+import type { McatPlanInstance } from "@/lib/mcat/types";
 
 function requireSupabase() {
   if (!supabase) throw new Error("Supabase is not configured");
   return supabase;
 }
 
-// ── Topic merge contract (spec §6) ──────────────────────────────────────────
-// The static catalog lives in code; mcat_topics stores only mutable progress.
-export function mergeTopicRows(rows: Partial<McatTopicRow>[]): McatTopic[] {
+type Row = Record<string, unknown>;
+
+// ── Pure row→domain mappers (exported for direct unit testing) ───────────────
+
+// Topic merge contract (spec §6): the static catalog lives in code; mcat_topics
+// stores only mutable progress.
+export function mergeTopicRows(rows: Partial<DecomposedTopicRow>[]): McatTopic[] {
   const byId = new Map(rows.map((r) => [r.topic_id, r]));
   return getSeedMcatTopics().map((seed) => {
     const row = byId.get(seed.id);
@@ -725,62 +914,37 @@ export function mergeTopicRows(rows: Partial<McatTopicRow>[]): McatTopic[] {
   });
 }
 
-export async function fetchMcatTopics(userId: string): Promise<McatTopic[]> {
-  const { data, error } = await requireSupabase()
-    .from("mcat_topics")
-    .select("*")
-    .eq("user_id", userId);
-  if (error) throw error;
-  return mergeTopicRows((data ?? []) as McatTopicRow[]);
-}
-
-export async function fetchMcatSessions(userId: string): Promise<McatSession[]> {
-  const { data, error } = await requireSupabase()
-    .from("mcat_sessions")
-    .select("*")
-    .eq("user_id", userId)
-    .order("date", { ascending: false });
-  if (error) throw error;
-  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+export function mapSessionRow(r: Row): McatSession {
+  return {
     id: String(r.id),
     date: String(r.date),
     topicId: String(r.topic_id),
     minutes: Number(r.minutes ?? 0),
     questionsAttempted: Number(r.questions_attempted ?? 0),
     questionsCorrect: Number(r.questions_correct ?? 0),
-    confidenceBefore: Number(r.confidence_before ?? 0),
-    confidenceAfter: Number(r.confidence_after ?? 0),
+    confidenceBefore: r.confidence_before == null ? null : Number(r.confidence_before),
+    confidenceAfter: r.confidence_after == null ? null : Number(r.confidence_after),
     mistakeTypes: (r.mistake_types as McatSession["mistakeTypes"]) ?? [],
     notes: String(r.notes ?? ""),
     flashcardsMade: Number(r.flashcards_made ?? 0),
-  }));
+    occurrenceId: (r.occurrence_id as string | null) ?? null,
+  };
 }
 
-export async function fetchMcatErrors(userId: string): Promise<McatErrorLog[]> {
-  const { data, error } = await requireSupabase()
-    .from("mcat_errors")
-    .select("*")
-    .eq("user_id", userId)
-    .order("date", { ascending: false });
-  if (error) throw error;
-  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+export function mapErrorRow(r: Row): McatErrorLog {
+  return {
     id: String(r.id),
     date: String(r.date),
     topicId: String(r.topic_id),
     type: r.type as McatErrorLog["type"],
     note: String(r.note ?? ""),
     resolved: Boolean(r.resolved),
-  }));
+    createdAt: (r.created_at as string | null) ?? null,
+  };
 }
 
-export async function fetchMcatCarsEntries(userId: string): Promise<CarsEntry[]> {
-  const { data, error } = await requireSupabase()
-    .from("mcat_cars_entries")
-    .select("*")
-    .eq("user_id", userId)
-    .order("date", { ascending: false });
-  if (error) throw error;
-  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+export function mapCarsRow(r: Row): CarsEntry {
+  return {
     id: String(r.id),
     date: String(r.date),
     passages: Number(r.passages ?? 0),
@@ -788,17 +952,73 @@ export async function fetchMcatCarsEntries(userId: string): Promise<CarsEntry[]>
     questionsCorrect: Number(r.questions_correct ?? 0),
     errorTypes: (r.error_types as CarsEntry["errorTypes"]) ?? [],
     minutes: Number(r.minutes ?? 0),
-  }));
+  };
+}
+
+export function mapOccurrenceRow(r: Row): McatPlanOccurrence {
+  return normalizeMcatPlanOccurrence({
+    id: String(r.id),
+    user_id: String(r.user_id),
+    plan_instance_id: (r.plan_instance_id as string | null) ?? null,
+    template_key: String(r.template_key),
+    template_day_index: Number(r.template_day_index),
+    template_week_index: Number(r.template_week_index),
+    planned_date: String(r.planned_date),
+    learning_type: String(r.learning_type),
+    topic: (r.topic as string | null) ?? null,
+    title: String(r.title),
+    description: (r.description as string | null) ?? null,
+    estimated_minutes: Number(r.estimated_minutes ?? 0),
+    status: r.status as McatPlanOccurrenceStatus,
+    started_at: (r.started_at as string | null) ?? null,
+    completed_at: (r.completed_at as string | null) ?? null,
+    skipped_at: (r.skipped_at as string | null) ?? null,
+    skipped_reason: (r.skipped_reason as string | null) ?? null,
+    moved_from_date: (r.moved_from_date as string | null) ?? null,
+    linked_task_id: (r.linked_task_id as string | null) ?? null,
+    generated_from: (r.generated_from as Record<string, unknown>) ?? {},
+  });
+}
+
+// ── Reads ────────────────────────────────────────────────────────────────────
+
+export async function fetchMcatTopics(userId: string): Promise<McatTopic[]> {
+  const { data, error } = await requireSupabase()
+    .from("mcat_topics").select("*").eq("user_id", userId);
+  if (error) throw error;
+  return mergeTopicRows((data ?? []) as DecomposedTopicRow[]);
+}
+
+export async function fetchMcatSessions(userId: string): Promise<McatSession[]> {
+  const { data, error } = await requireSupabase()
+    .from("mcat_sessions").select("*").eq("user_id", userId)
+    .order("date", { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as Row[]).map(mapSessionRow);
+}
+
+export async function fetchMcatErrors(userId: string): Promise<McatErrorLog[]> {
+  const { data, error } = await requireSupabase()
+    .from("mcat_errors").select("*").eq("user_id", userId)
+    .order("date", { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as Row[]).map(mapErrorRow);
+}
+
+export async function fetchMcatCarsEntries(userId: string): Promise<CarsEntry[]> {
+  const { data, error } = await requireSupabase()
+    .from("mcat_cars_entries").select("*").eq("user_id", userId)
+    .order("date", { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as Row[]).map(mapCarsRow);
 }
 
 export async function fetchMcatFoundationMeta(
   userId: string,
 ): Promise<{ activeSession: ActiveMcatSession | null; stage: string }> {
   const { data, error } = await requireSupabase()
-    .from("mcat_foundation_states")
-    .select("active_session,stage")
-    .eq("user_id", userId)
-    .maybeSingle();
+    .from("mcat_foundation_states").select("active_session,stage")
+    .eq("user_id", userId).maybeSingle();
   if (error) throw error;
   return {
     activeSession: normalizeActiveMcatSession(data?.active_session ?? null),
@@ -807,64 +1027,34 @@ export async function fetchMcatFoundationMeta(
 }
 
 export async function fetchActiveMcatPlanInstance(
-  userId: string,
-  templateKey: string,
+  userId: string, templateKey: string,
 ): Promise<McatPlanInstance | null> {
   const { data, error } = await requireSupabase()
-    .from("mcat_plan_instances")
-    .select("*")
-    .eq("user_id", userId)
-    .eq("template_key", templateKey)
-    .eq("status", "active")
+    .from("mcat_plan_instances").select("*")
+    .eq("user_id", userId).eq("template_key", templateKey).eq("status", "active")
     .maybeSingle();
   if (error) throw error;
   return (data as McatPlanInstance | null) ?? null;
 }
 
 export async function fetchMcatPlanOccurrences(
-  userId: string,
-  planInstanceId: string,
+  userId: string, planInstanceId: string,
 ): Promise<McatPlanOccurrence[]> {
   const { data, error } = await requireSupabase()
-    .from("mcat_plan_occurrences")
-    .select("*")
-    .eq("user_id", userId)
-    .eq("plan_instance_id", planInstanceId)
+    .from("mcat_plan_occurrences").select("*")
+    .eq("user_id", userId).eq("plan_instance_id", planInstanceId)
     .order("template_day_index", { ascending: true });
   if (error) throw error;
-  return ((data ?? []) as Record<string, unknown>[]).map((r) =>
-    normalizeMcatPlanOccurrence({
-      id: String(r.id),
-      user_id: String(r.user_id),
-      plan_instance_id: (r.plan_instance_id as string | null) ?? null,
-      template_key: String(r.template_key),
-      template_day_index: Number(r.template_day_index),
-      template_week_index: Number(r.template_week_index),
-      planned_date: String(r.planned_date),
-      learning_type: String(r.learning_type),
-      topic: (r.topic as string | null) ?? null,
-      title: String(r.title),
-      description: (r.description as string | null) ?? null,
-      estimated_minutes: Number(r.estimated_minutes ?? 0),
-      status: r.status as McatPlanOccurrenceStatus,
-      started_at: (r.started_at as string | null) ?? null,
-      completed_at: (r.completed_at as string | null) ?? null,
-      skipped_at: (r.skipped_at as string | null) ?? null,
-      skipped_reason: (r.skipped_reason as string | null) ?? null,
-      moved_from_date: (r.moved_from_date as string | null) ?? null,
-      linked_task_id: (r.linked_task_id as string | null) ?? null,
-      generated_from: (r.generated_from as Record<string, unknown>) ?? {},
-    }),
-  );
+  return ((data ?? []) as Row[]).map(mapOccurrenceRow);
 }
 
-// MCAT tasks materialized into universal_tasks.
+// MCAT tasks are identified by the durable mcat_occurrence_id link (spec §7),
+// not by source — a linked task must not vanish if its source drifts.
 export async function fetchMcatTasks(userId: string): Promise<Task[]> {
   const { data, error } = await requireSupabase()
-    .from("universal_tasks")
-    .select("*")
+    .from("universal_tasks").select("*")
     .eq("user_id", userId)
-    .in("source", ["mcat_active_study", "mcat_committed_study"]);
+    .not("mcat_occurrence_id", "is", null);
   if (error) throw error;
   return ((data ?? []) as UniversalTaskRow[]).map(rowToTask);
 }
@@ -873,9 +1063,9 @@ export async function fetchMcatTasks(userId: string): Promise<Task[]> {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npx vitest run src/lib/mcat/repository.test.ts`
-Expected: PASS — the three `mergeTopicRows` tests are green.
+Expected: PASS — all merge and mapper tests green.
 
-- [ ] **Step 5: Verify the project still typechecks**
+- [ ] **Step 5: Verify the project typechecks**
 
 Run: `npm run typecheck`
 Expected: exits 0.
@@ -884,19 +1074,19 @@ Expected: exits 0.
 
 ```bash
 git add src/lib/mcat/repository.ts src/lib/mcat/repository.test.ts
-git commit -m "feat(mcat): add repository reads and topic merge"
+git commit -m "feat(mcat): add repository reads, row mappers, and topic merge"
 ```
 
 ---
 
-## Task 9: Add RPC callers and single-table mutations to the repository
+## Task 11: Add RPC callers, single-table mutations, and the timer contract
 
 **Files:**
 - Modify: `src/lib/mcat/repository.ts`
 
 - [ ] **Step 1: Append the mutation functions**
 
-Add to the end of `src/lib/mcat/repository.ts`. These call the Step 1 RPCs (multi-table, atomic) and the single-table upserts (spec §14.2).
+Append to `src/lib/mcat/repository.ts`:
 
 ```typescript
 // ── RPC callers (atomic multi-table mutations, spec §14.2) ───────────────────
@@ -956,86 +1146,61 @@ export async function rpcLogSession(
 }
 
 export async function rpcSkipOccurrence(
-  occurrenceId: string,
-  reason: string,
+  occurrenceId: string, reason: string,
 ): Promise<void> {
   const { error } = await requireSupabase().rpc("mcat_skip_occurrence", {
-    p_occurrence_id: occurrenceId,
-    p_reason: reason,
+    p_occurrence_id: occurrenceId, p_reason: reason,
   });
   if (error) throw error;
 }
 
 export async function rpcMoveOccurrence(
-  occurrenceId: string,
-  newDate: string,
+  occurrenceId: string, newDate: string,
 ): Promise<void> {
   const { error } = await requireSupabase().rpc("mcat_move_occurrence", {
-    p_occurrence_id: occurrenceId,
-    p_new_date: newDate,
+    p_occurrence_id: occurrenceId, p_new_date: newDate,
   });
   if (error) throw error;
 }
 
-// ── Single-table mutations (already atomic, no RPC needed) ───────────────────
+// ── Single-table mutations (already atomic, no RPC needed, spec §14.2) ───────
 
 export async function insertMcatError(input: {
-  userId: string;
-  date: string;
-  topicId: string;
-  type: string;
-  note: string;
+  userId: string; date: string; topicId: string; type: string; note: string;
 }): Promise<void> {
   const { error } = await requireSupabase().from("mcat_errors").insert({
-    user_id: input.userId,
-    date: input.date,
-    topic_id: input.topicId,
-    type: input.type,
-    note: input.note,
-    resolved: false,
+    user_id: input.userId, date: input.date, topic_id: input.topicId,
+    type: input.type, note: input.note, resolved: false,
   });
   if (error) throw error;
 }
 
 export async function setMcatErrorResolved(
-  userId: string,
-  errorId: string,
-  resolved: boolean,
+  userId: string, errorId: string, resolved: boolean,
 ): Promise<void> {
   const { error } = await requireSupabase()
-    .from("mcat_errors")
-    .update({ resolved })
-    .eq("id", errorId)
-    .eq("user_id", userId);
+    .from("mcat_errors").update({ resolved })
+    .eq("id", errorId).eq("user_id", userId);
   if (error) throw error;
 }
 
 export async function insertMcatCarsEntry(input: {
-  userId: string;
-  date: string;
-  passages: number;
-  questionsAttempted: number;
-  questionsCorrect: number;
-  errorTypes: string[];
-  minutes: number;
+  userId: string; date: string; passages: number; questionsAttempted: number;
+  questionsCorrect: number; errorTypes: string[]; minutes: number;
 }): Promise<void> {
   const { error } = await requireSupabase().from("mcat_cars_entries").insert({
-    user_id: input.userId,
-    date: input.date,
-    passages: input.passages,
+    user_id: input.userId, date: input.date, passages: input.passages,
     questions_attempted: input.questionsAttempted,
     questions_correct: input.questionsCorrect,
-    error_types: input.errorTypes,
-    minutes: input.minutes,
+    error_types: input.errorTypes, minutes: input.minutes,
   });
   if (error) throw error;
 }
 
-// Direct topic-progress upsert (SRS review, manual edits — "Update topic
-// progress" in the §14.1 table). Logging a session goes through rpcLogSession.
+// Direct topic-progress upsert — "Update topic progress" in the §14.1 table
+// (SRS review, manual edits). Logging a session goes through rpcLogSession.
 export async function upsertMcatTopicProgress(
-  userId: string,
-  topicRow: Record<string, unknown>,
+  userId: string, topicRow: Record<string, unknown>,
 ): Promise<void> {
   const { error } = await requireSupabase()
     .from("mcat_topics")
@@ -1043,40 +1208,42 @@ export async function upsertMcatTopicProgress(
   if (error) throw error;
 }
 
+// ── Running-timer state (spec §3 decision 6, §4.2) ───────────────────────────
+// Contract: durable study progress lives in the four normalized tables.
+// The running timer's durable store is mcat_foundation_states.active_session;
+// the Step 3 hook also keeps a localStorage mirror purely for instant resume
+// on reload. Write cadence: persist to Supabase on pause / resume / stop /
+// cancel (not on every tick). On load, the Supabase value is authoritative —
+// the localStorage mirror is reconciled to it. saveMcatActiveSession is the
+// Supabase write; the localStorage mirror is added in Step 3, not here.
 export async function saveMcatActiveSession(
-  userId: string,
-  activeSession: unknown,
+  userId: string, activeSession: unknown,
 ): Promise<void> {
   const { error } = await requireSupabase()
     .from("mcat_foundation_states")
-    .upsert(
-      { user_id: userId, active_session: activeSession },
-      { onConflict: "user_id" },
-    );
+    .upsert({ user_id: userId, active_session: activeSession },
+            { onConflict: "user_id" });
   if (error) throw error;
 }
 ```
 
 - [ ] **Step 2: Verify**
 
-Run: `npm run typecheck`
-Expected: exits 0.
-
-Run: `npx vitest run src/lib/mcat/repository.test.ts`
-Expected: PASS — still green (no test change, just new exports).
+Run: `npm run typecheck` — expected: exits 0.
+Run: `npx vitest run src/lib/mcat/repository.test.ts` — expected: PASS (unchanged).
 
 - [ ] **Step 3: Commit**
 
 ```bash
 git add src/lib/mcat/repository.ts
-git commit -m "feat(mcat): add repository RPC callers and single-table mutations"
+git commit -m "feat(mcat): add repository RPC callers, mutations, and timer contract"
 ```
 
 ---
 
-## Task 10: Create `src/lib/mcat/materialize.ts`
+## Task 12: Create `src/lib/mcat/materialize.ts`
 
-Builds the complete `universal_tasks` row payload for an occurrence (spec §7 point 3). The payload is passed to `rpcStartOccurrence`; the RPC fills `id`/timestamps via the supplied complete row (Plan 1 conventions).
+Builds the complete `universal_tasks` row for an occurrence's active-study task (spec §7 point 3). `mcat_occurrence_id` is set as a first-class field (Task 3) and mirrored in `generated_from`.
 
 **Files:**
 - Create: `src/lib/mcat/materialize.ts`
@@ -1092,21 +1259,21 @@ import { buildOccurrenceTaskRow } from "./materialize";
 import { generateMcatPhase0PlanOccurrences } from "./plan";
 
 describe("buildOccurrenceTaskRow", () => {
-  test("produces a complete MCAT task row carrying durable identity metadata", () => {
+  test("produces a complete MCAT task row with durable identity (column + mirror)", () => {
     const occ = generateMcatPhase0PlanOccurrences("2026-06-01", {
-      today: "2026-06-01",
-      planInstanceId: "plan-1",
+      today: "2026-06-01", planInstanceId: "plan-1",
     })[0];
-    const row = buildOccurrenceTaskRow(occ, "2026-06-01");
-    expect(row.id).toMatch(/[0-9a-f-]{36}/);
+    const row = buildOccurrenceTaskRow(occ);
+    expect(String(row.id)).toMatch(/[0-9a-f-]{36}/);
     expect(row.task_type).toBe("MCAT");
     expect(row.source).toBe("mcat_active_study");
-    expect(row.mcat_occurrence_id).toBe(occ.id);
+    expect(row.mcat_occurrence_id).toBe(occ.id);          // first-class column
     expect(row.template_key).toBe(occ.template_key);
     expect(row.template_day_index).toBe(occ.template_day_index);
     expect(row.created_at).toBeTruthy();
+    expect(row.updated_at).toBeTruthy();
     const meta = row.generated_from as Record<string, unknown>;
-    expect(meta.mcat_occurrence_id).toBe(occ.id);
+    expect(meta.mcat_occurrence_id).toBe(occ.id);          // metadata mirror
     expect(meta.plan_instance_id).toBe(occ.plan_instance_id);
     expect(meta.topic).toBe(occ.topic);
   });
@@ -1128,17 +1295,12 @@ import { taskToRow, type UniversalTaskRow } from "@/lib/lifeee-persistence";
 import { MCAT_PHASE_0_TEMPLATE } from "@/lib/mcat/phase-0-template";
 import type { McatPlanOccurrence } from "@/lib/mcat/plan";
 
-export type McatOccurrenceTaskRow = UniversalTaskRow & {
-  mcat_occurrence_id: string;
-};
-
-// Build the complete universal_tasks row for an occurrence's active-study task.
-// The RPC (mcat_start_occurrence) forces user_id/source/status; this provides
-// every other column so jsonb_populate_record has no nulls to fill (Plan 1).
+// The complete universal_tasks row for an occurrence's active-study task.
+// mcat_start_occurrence forces user_id/source/status; every other column is
+// supplied here so jsonb_populate_record has no nulls to fill (Plan 1).
 export function buildOccurrenceTaskRow(
   occurrence: McatPlanOccurrence,
-  today: string,
-): McatOccurrenceTaskRow {
+): UniversalTaskRow {
   const task = makeTask({
     title: occurrence.title,
     description: occurrence.description ?? "",
@@ -1154,6 +1316,7 @@ export function buildOccurrenceTaskRow(
     template_day_index: occurrence.template_day_index,
     template_week_index: occurrence.template_week_index,
     template_phase: MCAT_PHASE_0_TEMPLATE.phase_name,
+    mcat_occurrence_id: occurrence.id,
     notes: `Linked from MCAT plan occurrence ${occurrence.id}.`,
     generated_from: {
       ...occurrence.generated_from,
@@ -1169,18 +1332,18 @@ export function buildOccurrenceTaskRow(
     },
   });
   // taskToRow needs a userId; the RPC overrides user_id, so a placeholder is
-  // safe here. currentEnergy 5 is the neutral default for priority_score.
-  const row = taskToRow(task, "00000000-0000-0000-0000-000000000000", 5);
+  // safe. currentEnergy 5 is the neutral default for priority_score.
+  // taskToRow omits created_at/updated_at — add them so jsonb_populate_record
+  // has every column (Plan 1 conventions).
   return {
-    ...row,
+    ...taskToRow(task, "00000000-0000-0000-0000-000000000000", 5),
     created_at: task.created_at,
     updated_at: task.updated_at,
-    mcat_occurrence_id: occurrence.id,
   };
 }
 ```
 
-Note: confirm `taskToRow` is exported from `@/lib/lifeee-persistence`. If it is not, add `export` to its declaration there in this step and commit that one-line change with this task.
+Note: confirm `taskToRow` is exported from `@/lib/lifeee-persistence`. If it is not, add `export` to its declaration there and include that one-line change in this task's commit.
 
 - [ ] **Step 4: Run the test to verify it passes**
 
@@ -1196,14 +1359,14 @@ Expected: exits 0.
 
 ```bash
 git add src/lib/mcat/materialize.ts src/lib/mcat/materialize.test.ts src/lib/lifeee-persistence.ts
-git commit -m "feat(mcat): add occurrence-to-task materialization payload builder"
+git commit -m "feat(mcat): add occurrence-to-task materialization builder"
 ```
 
 ---
 
-## Task 11: Create `src/lib/mcat/snapshot.ts`
+## Task 13: Create `src/lib/mcat/snapshot.ts`
 
-The pure read model both the page and the AI export consume (spec §8). Derives plan progress from occurrences, task actionability from tasks, analytics from sessions/errors/topics/CARS (spec §7 point 5). Total — never throws.
+The pure read model both the page and the AI export consume (spec §8). Plan progress from occurrences, task actionability from tasks (matched by `mcat_occurrence_id`), analytics from sessions/errors/topics/CARS (spec §7 point 5). Total — never throws. All week math is local-calendar (spec §14.3).
 
 **Files:**
 - Create: `src/lib/mcat/snapshot.ts`
@@ -1218,74 +1381,131 @@ import { describe, expect, test } from "vitest";
 import { getMcatControlCenterSnapshot } from "./snapshot";
 import { generateMcatPhase0PlanOccurrences } from "./plan";
 import { getSeedMcatTopics } from "./foundation";
+import { buildOccurrenceTaskRow } from "./materialize";
+import { rowToTask } from "@/lib/lifeee-persistence";
 import type { McatSnapshotInput } from "./types";
 
 function baseInput(over: Partial<McatSnapshotInput> = {}): McatSnapshotInput {
   return {
-    today: "2026-06-01",
-    topics: getSeedMcatTopics(),
-    sessions: [],
-    errors: [],
-    carsEntries: [],
-    planInstance: null,
-    occurrences: [],
-    tasks: [],
-    hasActiveSession: false,
-    ...over,
+    today: "2026-06-01", topics: getSeedMcatTopics(), sessions: [], errors: [],
+    carsEntries: [], planInstance: null, occurrences: [], tasks: [],
+    hasActiveSession: false, ...over,
   };
 }
 
 describe("getMcatControlCenterSnapshot", () => {
-  test("not seeded -> planState not_started, never throws", () => {
+  test("not seeded -> not_started, command unseeded, never throws", () => {
     const snap = getMcatControlCenterSnapshot(baseInput());
     expect(snap.planState.seeded).toBe(false);
     expect(snap.planState.status).toBe("not_started");
+    expect(snap.today.command.state).toBe("unseeded");
     expect(snap.overdue).toEqual([]);
     expect(snap.needsLogging).toEqual([]);
   });
 
+  test("partial seed (fewer than 70 occurrences) -> status partial", () => {
+    const occ = generateMcatPhase0PlanOccurrences("2026-06-01", {
+      today: "2026-06-01", planInstanceId: "plan-1",
+    }).slice(0, 40);
+    const snap = getMcatControlCenterSnapshot(baseInput({ occurrences: occ }));
+    expect(snap.planState.status).toBe("partial");
+  });
+
   test("counts overdue occurrences (planned/available, planned_date < today)", () => {
     const occ = generateMcatPhase0PlanOccurrences("2026-05-01", {
-      today: "2026-06-01",
-      planInstanceId: "plan-1",
+      today: "2026-06-01", planInstanceId: "plan-1",
     });
     const snap = getMcatControlCenterSnapshot(
       baseInput({ occurrences: occ, today: "2026-06-01" }),
     );
-    // Days 1..31 fall before 2026-06-01 and are still 'planned'.
     expect(snap.planState.daysBehind).toBe(31);
     expect(snap.overdue).toHaveLength(31);
     expect(snap.overdue.every((o) => o.planned_date < "2026-06-01")).toBe(true);
   });
 
-  test("needsLogging = completed occurrences with no session referencing them", () => {
+  test("completed-but-unlogged is in needsLogging, NOT overdue", () => {
     const occ = generateMcatPhase0PlanOccurrences("2026-06-01", {
-      today: "2026-06-01",
-      planInstanceId: "plan-1",
+      today: "2026-06-01", planInstanceId: "plan-1",
     });
     occ[0] = { ...occ[0], status: "completed", completed_at: "2026-06-01T12:00:00Z" };
     occ[1] = { ...occ[1], status: "completed", completed_at: "2026-06-01T12:00:00Z" };
+    const sessions = [{
+      id: "s1", date: "2026-06-01", topicId: "t", minutes: 30,
+      questionsAttempted: 0, questionsCorrect: 0, confidenceBefore: null,
+      confidenceAfter: null, mistakeTypes: [], notes: "", flashcardsMade: 0,
+      occurrenceId: occ[0].id,
+    }];
+    const snap = getMcatControlCenterSnapshot(baseInput({ occurrences: occ, sessions }));
+    expect(snap.needsLogging.map((o) => o.id)).toEqual([occ[1].id]);
+    expect(snap.overdue.map((o) => o.id)).not.toContain(occ[1].id);
+  });
+
+  test("a rescheduled occurrence is still actionable on its new date", () => {
+    const occ = generateMcatPhase0PlanOccurrences("2026-06-01", {
+      today: "2026-06-10", planInstanceId: "plan-1",
+    });
+    // simulate a reschedule: day 1 moved forward, still 'planned'
+    occ[0] = { ...occ[0], status: "planned", planned_date: "2026-06-20",
+               moved_from_date: occ[0].planned_date };
     const snap = getMcatControlCenterSnapshot(
-      baseInput({
-        occurrences: occ,
-        sessions: [{
-          id: "s1", date: "2026-06-01", topicId: "t", minutes: 30,
-          questionsAttempted: 0, questionsCorrect: 0, confidenceBefore: 0,
-          confidenceAfter: 0, mistakeTypes: [], notes: "", flashcardsMade: 0,
-          // a session linked to occ[0]
-        }],
-        // simulate the occurrence link via sessionsByOccurrence below
-      }),
+      baseInput({ occurrences: occ, today: "2026-06-10" }),
     );
-    // occ[0] is logged, occ[1] is not
-    expect(snap.needsLogging.map((o) => o.id)).toContain(occ[1].id);
-    expect(snap.needsLogging.map((o) => o.id)).not.toContain(occ[0].id);
+    expect(snap.overdue.map((o) => o.id)).not.toContain(occ[0].id);
+  });
+
+  test("the committed task is matched by mcat_occurrence_id", () => {
+    const occ = generateMcatPhase0PlanOccurrences("2026-06-01", {
+      today: "2026-06-01", planInstanceId: "plan-1",
+    });
+    occ[0] = { ...occ[0], status: "in_progress" };
+    const task = rowToTask({
+      ...buildOccurrenceTaskRow(occ[0]),
+      user_id: "u1",
+    } as never);
+    const snap = getMcatControlCenterSnapshot(
+      baseInput({ occurrences: occ, tasks: [task] }),
+    );
+    expect(snap.today.committedTask?.mcat_occurrence_id).toBe(occ[0].id);
+    expect(snap.today.command.state).toBe("in_progress");
+  });
+
+  test("week math does not shift across a timezone boundary", () => {
+    // 2026-06-01 is a Monday; a session that day is in the same week.
+    const snap = getMcatControlCenterSnapshot(baseInput({
+      today: "2026-06-01",
+      sessions: [{
+        id: "s1", date: "2026-06-01", topicId: "t", minutes: 60,
+        questionsAttempted: 10, questionsCorrect: 8, confidenceBefore: null,
+        confidenceAfter: null, mistakeTypes: [], notes: "", flashcardsMade: 0,
+        occurrenceId: null,
+      }],
+    }));
+    expect(snap.weeklyProgress.sessionsThisWeek).toBe(1);
+    expect(snap.weeklyProgress.minutesDone).toBe(60);
+  });
+
+  test("weakTopics: top 5, deterministic tie-breakers (spec §14.6)", () => {
+    const topics = getSeedMcatTopics().map((t, i) => ({ ...t, weakness: i < 6 ? 9 : 1 }));
+    const snap = getMcatControlCenterSnapshot(baseInput({ topics }));
+    expect(snap.weakTopics).toHaveLength(5);
+    // equal weakness -> later keys decide; result is stable across runs
+    const again = getMcatControlCenterSnapshot(baseInput({ topics }));
+    expect(snap.weakTopics.map((t) => t.id)).toEqual(again.weakTopics.map((t) => t.id));
+  });
+
+  test("recentErrors: top 10 unresolved, date desc then created_at desc", () => {
+    const errors = Array.from({ length: 14 }, (_, i) => ({
+      id: `e${i}`, date: "2026-05-30", topicId: "t", type: "Concept gap" as const,
+      note: "", resolved: false, createdAt: `2026-05-30T00:00:${String(i).padStart(2, "0")}Z`,
+    }));
+    const snap = getMcatControlCenterSnapshot(baseInput({ errors }));
+    expect(snap.recentErrors).toHaveLength(10);
+    expect(snap.recentErrors[0].id).toBe("e13"); // latest created_at first
   });
 
   test("explanation reads as a plain-English plan-state line", () => {
     const occ = generateMcatPhase0PlanOccurrences("2026-06-01", {
-      today: "2026-06-03",
-      planInstanceId: "plan-1",
+      today: "2026-06-03", planInstanceId: "plan-1",
     });
     const snap = getMcatControlCenterSnapshot(
       baseInput({ occurrences: occ, today: "2026-06-03" }),
@@ -1295,8 +1515,6 @@ describe("getMcatControlCenterSnapshot", () => {
   });
 });
 ```
-
-Note for Step 3: `mcat_sessions` carries `occurrence_id`, but the `McatSession` domain type does not. The snapshot needs the occurrence link to compute `needsLogging`. Resolve this by extending `McatSession` (in `foundation.ts`) with an optional `occurrenceId: string | null`, and have `fetchMcatSessions` (Task 8) map `r.occurrence_id` into it. Apply that small change as part of this task: add `occurrenceId?: string | null` to the `McatSession` type and set it in `fetchMcatSessions`. Update the Task 8 test data and the second snapshot test accordingly (give `s1` an `occurrenceId: occ[0].id`).
 
 - [ ] **Step 2: Run the test to verify it fails**
 
@@ -1308,11 +1526,13 @@ Expected: FAIL — `Cannot find module './snapshot'`.
 Create `src/lib/mcat/snapshot.ts`:
 
 ```typescript
+import { getWeekStartDateKey } from "@/lib/date-helpers";
 import {
   getFoundationProgress,
   getMcatSummary,
   getStudyStreak,
   type McatErrorLog,
+  type McatFoundationState,
 } from "@/lib/mcat/foundation";
 import { MCAT_PHASE_0_TEMPLATE } from "@/lib/mcat/phase-0-template";
 import type { McatPlanOccurrence } from "@/lib/mcat/plan";
@@ -1320,6 +1540,7 @@ import type {
   McatControlCenterSnapshot,
   McatPlanState,
   McatSnapshotInput,
+  McatTodayCommand,
   McatWeeklyProgress,
 } from "@/lib/mcat/types";
 
@@ -1327,6 +1548,39 @@ const TOTAL_DAYS = 70;
 
 function isActionable(o: McatPlanOccurrence): boolean {
   return o.status === "planned" || o.status === "available";
+}
+
+// Local-calendar week key — no UTC conversion (spec §14.3). A bare
+// `YYYY-MM-DDT00:00:00` (no Z) parses as local time.
+function weekKey(dateKey: string): string {
+  return getWeekStartDateKey(new Date(`${dateKey}T00:00:00`));
+}
+function isThisWeek(dateKey: string, today: string): boolean {
+  return weekKey(dateKey) === weekKey(today);
+}
+
+function foundationStateFrom(input: McatSnapshotInput): McatFoundationState {
+  return {
+    stage: "Foundation Builder",
+    topics: input.topics,
+    sessions: input.sessions,
+    errors: input.errors,
+    carsEntries: input.carsEntries,
+    updatedAt: input.today,
+  };
+}
+
+function currentOccurrence(
+  input: McatSnapshotInput,
+  overdue: McatPlanOccurrence[],
+): McatPlanOccurrence | null {
+  return (
+    input.occurrences.find((o) => o.status === "in_progress") ??
+    input.occurrences.find((o) => isActionable(o) && o.planned_date === input.today) ??
+    overdue[0] ??
+    input.occurrences.find((o) => isActionable(o)) ??
+    null
+  );
 }
 
 function buildPlanState(input: McatSnapshotInput): McatPlanState {
@@ -1349,8 +1603,7 @@ function buildPlanState(input: McatSnapshotInput): McatPlanState {
   const current =
     occurrences.find((o) => o.status === "in_progress") ??
     occurrences.find((o) => isActionable(o) && o.planned_date >= today) ??
-    behind[0] ??
-    null;
+    behind[0] ?? null;
   const dayIndex = current?.template_day_index ?? null;
   const weekIndex = current?.template_week_index ?? null;
   const weekTarget =
@@ -1359,11 +1612,9 @@ function buildPlanState(input: McatSnapshotInput): McatPlanState {
       : null;
   const remaining = TOTAL_DAYS - completed.length - skipped.length;
   const status: McatPlanState["status"] =
-    occurrences.length < TOTAL_DAYS
-      ? "partial"
-      : remaining <= 0
-        ? "complete"
-        : "active";
+    occurrences.length < TOTAL_DAYS ? "partial"
+    : remaining <= 0 ? "complete"
+    : "active";
   const explanation =
     status === "complete"
       ? `Phase 0 complete — ${completed.length} of 70 days done.`
@@ -1380,33 +1631,18 @@ function buildPlanState(input: McatSnapshotInput): McatPlanState {
     seedStartDate: planInstance?.seed_start_date ?? null,
     seedEndDate: planInstance?.seed_end_date ?? null,
     statusLabel:
-      status === "not_started" ? "Not started"
-      : status === "partial" ? "Partially seeded"
+      status === "partial" ? "Partially seeded"
       : status === "complete" ? "Complete"
       : "Active",
     explanation,
   };
 }
 
-function isThisWeek(dateKey: string, today: string): boolean {
-  // ISO week-ish: same Monday-week. Both are local YYYY-MM-DD strings.
-  const monday = (d: string) => {
-    const dt = new Date(`${d}T00:00:00`);
-    const day = dt.getDay();
-    dt.setDate(dt.getDate() - (day === 0 ? 6 : day - 1));
-    return dt.toISOString().slice(0, 10);
-  };
-  return monday(dateKey) === monday(today);
-}
-
 function buildWeeklyProgress(
-  input: McatSnapshotInput,
-  planState: McatPlanState,
+  input: McatSnapshotInput, planState: McatPlanState,
 ): McatWeeklyProgress {
   const { occurrences, sessions, carsEntries, today } = input;
   const weekOccurrences = occurrences.filter((o) => isThisWeek(o.planned_date, today));
-  const completed = weekOccurrences.filter((o) => o.status === "completed");
-  const skipped = weekOccurrences.filter((o) => o.status === "skipped");
   const weekSessions = sessions.filter((s) => isThisWeek(s.date, today));
   const weekCars = carsEntries.filter((c) => isThisWeek(c.date, today));
   const minutesDone =
@@ -1422,10 +1658,9 @@ function buildWeeklyProgress(
   return {
     weekIndex: planState.weekIndex,
     daysScheduled: weekOccurrences.length,
-    daysCompleted: completed.length,
-    daysSkipped: skipped.length,
-    minutesDone,
-    minutesTarget,
+    daysCompleted: weekOccurrences.filter((o) => o.status === "completed").length,
+    daysSkipped: weekOccurrences.filter((o) => o.status === "skipped").length,
+    minutesDone, minutesTarget,
     adherencePct: minutesTarget > 0 ? Math.round((minutesDone / minutesTarget) * 100) : 0,
     accuracyThisWeek: attempted > 0 ? Math.round((correct / attempted) * 100) : 0,
     sessionsThisWeek: weekSessions.length,
@@ -1433,7 +1668,41 @@ function buildWeeklyProgress(
   };
 }
 
-// weakTopics ordering, spec §14.6.
+function buildTodayCommand(
+  input: McatSnapshotInput,
+  occurrence: McatPlanOccurrence | null,
+  planState: McatPlanState,
+  loggedOccurrenceIds: Set<string>,
+): McatTodayCommand {
+  if (!planState.seeded || !occurrence) {
+    return {
+      label: "Start the Phase 0 plan",
+      description: "Seed the 70-day Phase 0 study plan to begin.",
+      primaryAction: "Seed Phase 0 plan",
+      estimatedMinutes: null, topic: null, learningType: null, state: "unseeded",
+    };
+  }
+  const base = {
+    label: occurrence.title,
+    description: occurrence.description ?? "",
+    estimatedMinutes: occurrence.estimated_minutes,
+    topic: occurrence.topic,
+    learningType: occurrence.learning_type,
+  };
+  if (occurrence.status === "in_progress") {
+    return { ...base, primaryAction: "Mark done", state: "in_progress" };
+  }
+  if (occurrence.status === "completed") {
+    return loggedOccurrenceIds.has(occurrence.id)
+      ? { ...base, primaryAction: "Preview next", state: "completed_logged" }
+      : { ...base, primaryAction: "Log results", state: "completed_needs_logging" };
+  }
+  if (isActionable(occurrence) && occurrence.planned_date < input.today) {
+    return { ...base, primaryAction: "Start (overdue)", state: "overdue" };
+  }
+  return { ...base, primaryAction: "Start", state: "ready" };
+}
+
 function rankWeakTopics(input: McatSnapshotInput) {
   return [...input.topics]
     .sort(
@@ -1446,11 +1715,15 @@ function rankWeakTopics(input: McatSnapshotInput) {
     .slice(0, 5);
 }
 
-// recentErrors ordering, spec §14.6.
 function rankRecentErrors(errors: McatErrorLog[]): McatErrorLog[] {
   return [...errors]
     .filter((e) => !e.resolved)
-    .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) ||
+        (b.createdAt ?? "").localeCompare(a.createdAt ?? "") ||
+        a.id.localeCompare(b.id),
+    )
     .slice(0, 10);
 }
 
@@ -1459,6 +1732,8 @@ export function getMcatControlCenterSnapshot(
 ): McatControlCenterSnapshot {
   const planState = buildPlanState(input);
   const weeklyProgress = buildWeeklyProgress(input, planState);
+  const state = foundationStateFrom(input);
+  const todayMid = new Date(`${input.today}T12:00:00`);
 
   const overdue = input.occurrences
     .filter((o) => isActionable(o) && o.planned_date < input.today)
@@ -1471,38 +1746,23 @@ export function getMcatControlCenterSnapshot(
     (o) => o.status === "completed" && !loggedOccurrenceIds.has(o.id),
   );
 
-  const currentOccurrence =
-    input.occurrences.find((o) => o.status === "in_progress") ??
-    input.occurrences.find(
-      (o) => isActionable(o) && o.planned_date === input.today,
-    ) ??
-    overdue[0] ??
-    input.occurrences.find((o) => isActionable(o)) ??
-    null;
+  const occurrence = currentOccurrence(input, overdue);
   const committedTask =
-    (currentOccurrence &&
-      input.tasks.find(
-        (t) => t.generated_from?.mcat_occurrence_id === currentOccurrence.id,
-      )) ??
+    (occurrence &&
+      (input.tasks.find((t) => t.mcat_occurrence_id === occurrence.id) ??
+        input.tasks.find(
+          (t) => t.generated_from?.mcat_occurrence_id === occurrence.id,
+        ))) ??
     null;
 
-  const summary = getMcatSummary(
-    {
-      stage: "Foundation Builder",
-      topics: input.topics,
-      sessions: input.sessions,
-      errors: input.errors,
-      carsEntries: input.carsEntries,
-      updatedAt: input.today,
-    },
-    new Date(`${input.today}T12:00:00`),
-  );
+  const summary = getMcatSummary(state, todayMid);
 
   return {
     planState,
     today: {
-      occurrence: currentOccurrence,
+      occurrence,
       committedTask,
+      command: buildTodayCommand(input, occurrence, planState, loggedOccurrenceIds),
       hasActiveSession: input.hasActiveSession,
       hasLoggedToday:
         input.sessions.some((s) => s.date === input.today) ||
@@ -1512,26 +1772,9 @@ export function getMcatControlCenterSnapshot(
     overdue,
     needsLogging,
     metrics: {
-      foundationProgressPct: getFoundationProgress({
-        stage: "Foundation Builder",
-        topics: input.topics,
-        sessions: input.sessions,
-        errors: input.errors,
-        carsEntries: input.carsEntries,
-        updatedAt: input.today,
-      }),
+      foundationProgressPct: getFoundationProgress(state),
       overallAccuracy: summary.accuracy,
-      streak: getStudyStreak(
-        {
-          stage: "Foundation Builder",
-          topics: input.topics,
-          sessions: input.sessions,
-          errors: input.errors,
-          carsEntries: input.carsEntries,
-          updatedAt: input.today,
-        },
-        new Date(`${input.today}T12:00:00`),
-      ),
+      streak: getStudyStreak(state, todayMid),
       flashcardsDue: summary.flashcardsDue,
       totalMinutes: input.sessions.reduce((s, x) => s + x.minutes, 0),
     },
@@ -1541,12 +1784,12 @@ export function getMcatControlCenterSnapshot(
 }
 ```
 
-Note for Step 3: `getMcatSummary`, `getFoundationProgress`, and `getStudyStreak` take a `McatFoundationState`. Confirm their exact parameter shape in `foundation.ts` and pass a literal state object as shown. If `McatFoundationState` has a `stage` field with a union type, use the value the type expects (`"Foundation Builder"`).
+Note for Step 3: confirm the exact parameter type and shape of `getMcatSummary`, `getFoundationProgress`, and `getStudyStreak` in `foundation.ts`. `foundationStateFrom` constructs a literal `McatFoundationState`; if that type has additional required fields, add them with their defaults.
 
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npx vitest run src/lib/mcat/snapshot.test.ts`
-Expected: PASS — all four tests green.
+Expected: PASS — all ten tests green.
 
 - [ ] **Step 5: Verify the project typechecks**
 
@@ -1556,103 +1799,267 @@ Expected: exits 0.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/lib/mcat/snapshot.ts src/lib/mcat/snapshot.test.ts src/lib/mcat/foundation.ts src/lib/mcat/repository.ts
+git add src/lib/mcat/snapshot.ts src/lib/mcat/snapshot.test.ts
 git commit -m "feat(mcat): add getMcatControlCenterSnapshot read model"
 ```
 
 ---
 
-## Task 12: Run the one-time Foundation OS decomposition
+## Task 14: Create the committed decomposition script
 
-Per-user-guarded, self-verifying data migration (spec §4.5, §14.5). It reads each `mcat_foundation_states.state` blob, decomposes it, and writes the four tables. The `state` column is never modified.
+A committed, reproducible SQL generator for the one-time Foundation OS decomposition (spec §4.5, §14.5; amendment 9). It reuses `decomposeFoundationState`, so the row mapping is never duplicated in hand-written SQL. It does not connect to the database — it emits guarded, transactional SQL the operator applies via the MCP, which keeps the credential surface zero and makes the migration atomic (no silent partial run).
 
-- [ ] **Step 1: Capture before-counts from the live blobs**
+**Files:**
+- Create: `scripts/mcat-decompose-foundation-state.ts`
 
-Use the `execute_sql` MCP tool:
+- [ ] **Step 1: Confirm a TypeScript script runner is available**
+
+Run: `npx tsx --version`
+Expected: prints a version. If it errors, run `npm install --save-dev tsx` and commit the `package.json` / lockfile change with this task.
+
+- [ ] **Step 2: Write the script**
+
+Create `scripts/mcat-decompose-foundation-state.ts`:
+
+```typescript
+/**
+ * One-time Foundation OS decomposition (spec §4.5, §14.5).
+ *
+ * Usage:
+ *   1. Fetch the blobs with the Supabase MCP `execute_sql`:
+ *        select user_id, state from public.mcat_foundation_states;
+ *      Save the JSON result to a file, e.g. ./foundation-blobs.json
+ *      (an array of { user_id, state } objects).
+ *   2. npx tsx scripts/mcat-decompose-foundation-state.ts ./foundation-blobs.json
+ *        -> prints per-user counts and a guarded, transactional SQL block.
+ *      Add --dry-run to print only the counts.
+ *   3. Review, then apply the SQL with the MCP `apply_migration`
+ *      (name: mcat_decompose_foundation_state). apply_migration runs it in a
+ *      single transaction — all-or-nothing, so no partial migration is possible.
+ *   4. Reconcile with the after-count queries the script prints.
+ *
+ * The script never deletes or modifies `state`. Every INSERT is guarded by
+ * `where not exists (... user rows ...)`, so re-application is a no-op.
+ */
+import { readFileSync } from "node:fs";
+import { normalizeMcatFoundationState } from "../src/lib/mcat/foundation";
+import { decomposeFoundationState } from "../src/lib/mcat/decompose";
+
+type Blob = { user_id: string; state: unknown };
+
+function sqlText(value: string | null): string {
+  if (value == null) return "null";
+  return `'${value.replace(/'/g, "''")}'`;
+}
+function sqlNum(value: number | null): string {
+  return value == null ? "null" : String(value);
+}
+function sqlBool(value: boolean): string {
+  return value ? "true" : "false";
+}
+function sqlTextArray(values: string[]): string {
+  if (values.length === 0) return `'{}'::text[]`;
+  return `array[${values.map(sqlText).join(",")}]::text[]`;
+}
+
+function main(): void {
+  const args = process.argv.slice(2);
+  const dryRun = args.includes("--dry-run");
+  const file = args.find((a) => !a.startsWith("--"));
+  if (!file) {
+    console.error("Usage: npx tsx scripts/mcat-decompose-foundation-state.ts <blobs.json> [--dry-run]");
+    process.exit(1);
+  }
+  const blobs = JSON.parse(readFileSync(file, "utf8")) as Blob[];
+
+  const out: string[] = [];
+  for (const blob of blobs) {
+    const state = normalizeMcatFoundationState(blob.state);
+    const d = decomposeFoundationState(state);
+    const uid = blob.user_id;
+    console.error(
+      `user ${uid}: topics=${d.topics.length} sessions=${d.sessions.length} ` +
+        `errors=${d.errors.length} cars=${d.carsEntries.length}`,
+    );
+    if (dryRun) continue;
+
+    // Each insert is guarded so a user already migrated is skipped row-set-wise;
+    // the whole file is one apply_migration transaction (atomic).
+    const guard = (table: string) =>
+      `where not exists (select 1 from public.${table} where user_id = ${sqlText(uid)})`;
+
+    for (const t of d.topics) {
+      out.push(
+        `insert into public.mcat_topics (user_id, topic_id, status, weakness, ` +
+          `retest_urgency, questions_attempted, questions_correct, ` +
+          `explanation_confidence, retest_success, flashcards_due, last_reviewed, ` +
+          `last_retested, next_review_date, interval_days, ease_factor, ` +
+          `last_reviewed_at) select ${sqlText(uid)}, ${sqlText(t.topic_id)}, ` +
+          `${sqlText(t.status)}, ${sqlNum(t.weakness)}, ${sqlNum(t.retest_urgency)}, ` +
+          `${sqlNum(t.questions_attempted)}, ${sqlNum(t.questions_correct)}, ` +
+          `${sqlNum(t.explanation_confidence)}, ${sqlNum(t.retest_success)}, ` +
+          `${sqlNum(t.flashcards_due)}, ${sqlText(t.last_reviewed)}, ` +
+          `${sqlText(t.last_retested)}, ${sqlText(t.next_review_date)}, ` +
+          `${sqlNum(t.interval_days)}, ${sqlNum(t.ease_factor)}, ` +
+          `${sqlText(t.last_reviewed_at)} ${guard("mcat_topics")} ` +
+          `on conflict (user_id, topic_id) do nothing;`,
+      );
+    }
+    for (const s of d.sessions) {
+      out.push(
+        `insert into public.mcat_sessions (user_id, occurrence_id, date, ` +
+          `topic_id, minutes, questions_attempted, questions_correct, ` +
+          `confidence_before, confidence_after, mistake_types, notes, ` +
+          `flashcards_made) select ${sqlText(uid)}, ${sqlText(s.occurrence_id)}, ` +
+          `${sqlText(s.date)}, ${sqlText(s.topic_id)}, ${sqlNum(s.minutes)}, ` +
+          `${sqlNum(s.questions_attempted)}, ${sqlNum(s.questions_correct)}, ` +
+          `${sqlNum(s.confidence_before)}, ${sqlNum(s.confidence_after)}, ` +
+          `${sqlTextArray(s.mistake_types)}, ${sqlText(s.notes)}, ` +
+          `${sqlNum(s.flashcards_made)} ${guard("mcat_sessions")};`,
+      );
+    }
+    for (const e of d.errors) {
+      out.push(
+        `insert into public.mcat_errors (user_id, date, topic_id, type, note, ` +
+          `resolved) select ${sqlText(uid)}, ${sqlText(e.date)}, ` +
+          `${sqlText(e.topic_id)}, ${sqlText(e.type)}, ${sqlText(e.note)}, ` +
+          `${sqlBool(e.resolved)} ${guard("mcat_errors")};`,
+      );
+    }
+    for (const c of d.carsEntries) {
+      out.push(
+        `insert into public.mcat_cars_entries (user_id, date, passages, ` +
+          `questions_attempted, questions_correct, error_types, minutes) ` +
+          `select ${sqlText(uid)}, ${sqlText(c.date)}, ${sqlNum(c.passages)}, ` +
+          `${sqlNum(c.questions_attempted)}, ${sqlNum(c.questions_correct)}, ` +
+          `${sqlTextArray(c.error_types)}, ${sqlNum(c.minutes)} ` +
+          `${guard("mcat_cars_entries")};`,
+      );
+    }
+  }
+
+  if (!dryRun) {
+    console.log("-- mcat_decompose_foundation_state — apply via MCP apply_migration");
+    console.log(out.join("\n"));
+  }
+}
+
+main();
+```
+
+- [ ] **Step 3: Smoke-test the script with empty input**
+
+```bash
+echo '[]' > /tmp/mcat-empty.json
+npx tsx scripts/mcat-decompose-foundation-state.ts /tmp/mcat-empty.json --dry-run
+```
+Expected: exits 0, prints nothing to stdout (no users).
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add scripts/mcat-decompose-foundation-state.ts package.json package-lock.json
+git commit -m "feat(mcat): add committed Foundation OS decomposition script"
+```
+
+---
+
+## Task 15: Run the one-time decomposition
+
+- [ ] **Step 1: Capture before-counts**
+
+`execute_sql`:
 ```sql
-select
-  user_id,
+select user_id,
   coalesce(jsonb_array_length(state->'sessions'), 0) as blob_sessions,
   coalesce(jsonb_array_length(state->'errors'), 0) as blob_errors,
   coalesce(jsonb_array_length(state->'carsEntries'), 0) as blob_cars
 from public.mcat_foundation_states;
 ```
-Record the result. (At spec-writing time: the active account had 2 sessions, 4 errors, 0 CARS.)
+Record the result (at spec-writing time: the active account had 2 sessions, 4 errors, 0 CARS).
 
-- [ ] **Step 2: Decompose and insert, per user, guarded**
+- [ ] **Step 2: Generate the migration SQL**
 
-For each `user_id` from Step 1, first check the user is not already migrated:
-```sql
-select
-  (select count(*) from public.mcat_topics where user_id = '<UID>') as topics,
-  (select count(*) from public.mcat_sessions where user_id = '<UID>') as sessions,
-  (select count(*) from public.mcat_errors where user_id = '<UID>') as errors,
-  (select count(*) from public.mcat_cars_entries where user_id = '<UID>') as cars;
+`execute_sql` `select user_id, state from public.mcat_foundation_states;`, save the JSON array to `/tmp/foundation-blobs.json`, then:
+```bash
+npx tsx scripts/mcat-decompose-foundation-state.ts /tmp/foundation-blobs.json --dry-run
 ```
-If all four are `0`, proceed for that user. If any are non-zero, **skip that user** — already migrated (idempotent guard).
+Confirm the printed per-user counts match Step 1's blob counts. Then run without `--dry-run` to produce the SQL.
 
-For a user to migrate, read the blob with `execute_sql` (`select state from public.mcat_foundation_states where user_id = '<UID>'`), run it through `decomposeFoundationState` (the Task 7 function — use a short `npx tsx` scratch script or a vitest scratch test that imports the function and prints the rows), then insert with `execute_sql`. Insert topics with `on conflict (user_id, topic_id) do nothing`; insert sessions/errors/CARS as plain inserts (the user was confirmed empty above). Set every inserted `mcat_sessions.occurrence_id` to `null` (historical sessions predate plan linking).
+- [ ] **Step 3: Apply the migration**
 
-- [ ] **Step 3: Verify after-counts reconcile**
+Apply the generated SQL with the `apply_migration` MCP tool, `name`: `mcat_decompose_foundation_state`. It runs as one transaction — atomic, no partial state. Because every insert is `where not exists`-guarded, re-applying is a safe no-op.
 
-For each migrated user:
+- [ ] **Step 4: Reconcile after-counts**
+
+`execute_sql`, per user:
 ```sql
-select
-  (select count(*) from public.mcat_sessions where user_id = '<UID>') as sessions,
-  (select count(*) from public.mcat_errors where user_id = '<UID>') as errors,
-  (select count(*) from public.mcat_cars_entries where user_id = '<UID>') as cars;
+select user_id,
+  (select count(*) from public.mcat_sessions s where s.user_id = f.user_id) as sessions,
+  (select count(*) from public.mcat_errors e where e.user_id = f.user_id) as errors,
+  (select count(*) from public.mcat_cars_entries c where c.user_id = f.user_id) as cars,
+  (select count(*) from public.mcat_topics t where t.user_id = f.user_id) as topics
+from public.mcat_foundation_states f;
 ```
-Expected: `sessions` / `errors` / `cars` equal the `blob_sessions` / `blob_errors` / `blob_cars` from Step 1 for that user. If any count does not reconcile, **stop** — do not proceed; investigate (spec §14.5: no silent partial migration).
+Expected: `sessions` / `errors` / `cars` equal each user's Step 1 blob counts. If any count does not reconcile, **stop and investigate** — do not proceed (spec §14.5).
 
-- [ ] **Step 4: Confirm the blob is still intact**
+- [ ] **Step 5: Confirm the blob is intact**
 
+`execute_sql`:
 ```sql
-select count(*) as still_has_state
-from public.mcat_foundation_states where state is not null;
+select count(*) as still_has_state from public.mcat_foundation_states where state is not null;
 ```
-Expected: unchanged from before (`2`). The decomposition only reads `state`.
+Expected: unchanged (`2`).
 
-- [ ] **Step 5: Record the reconciliation result**
+- [ ] **Step 6: Record the reconciliation**
 
-This task changes no source files. Record the before/after counts in the task's completion notes (for the executing-plans / subagent review trail). Nothing to commit.
+No source files change. Record the before/after counts in the task's completion notes for the review trail.
 
 ---
 
-## Task 13: Step gate
+## Task 16: Step gate
 
-- [ ] **Step 1: Run the full verification suite**
+- [ ] **Step 1: Full verification suite**
 
-Run: `npm test` — expected: all tests pass, including the new `decompose`, `repository`, `materialize`, and `snapshot` suites and the moved `plan` / `phase-0-template` suites.
+Run: `npm test` — expected: all tests pass, including the new `decompose`, `repository`, `materialize`, `snapshot` suites and the moved `plan` / `phase-0-template` suites.
 Run: `npm run typecheck` — expected: exits 0.
 Run: `npm run lint` — expected: exits 0.
 
-- [ ] **Step 2: Confirm no durable MCAT localStorage writes remain**
+- [ ] **Step 2: Confirm no durable Foundation OS localStorage writes**
 
 Run: `grep -rn "localStorage" src/lib/mcat/`
-Expected: **no matches**. The Foundation OS localStorage functions were removed in Task 4; the running timer's localStorage mirror is added in Step 3 of the rebuild (the hook), not here.
+Expected: **no matches**. This gate forbids durable persistence of MCAT Foundation OS data (topics / sessions / errors / CARS / the blob) in localStorage. It does **not** forbid the approved running-timer localStorage mirror — that is added in Step 3 of the rebuild (the hook), in `src/hooks/`, not in `src/lib/mcat/`, and is an instant-resume cache, not a durable store.
 
 - [ ] **Step 3: Confirm `get_advisors` is clean**
 
-Use the `get_advisors` MCP tool with `type`: `security`, then `type`: `performance`. No new findings should reference MCAT objects (this step added no schema).
+`get_advisors` with `type`: `security`, then `type`: `performance`. No new MCAT findings (this step added no schema; the decomposition only inserted rows).
 
 - [ ] **Step 4: Gate note**
 
-If Steps 1–3 pass, Step 2 of the rebuild is complete and Step 3 (page rebuild) may begin. No commit (verification only).
+If Steps 1–3 pass, Step 2 of the rebuild is complete and Step 3 (page rebuild) may begin. No commit.
 
 ---
 
 ## Self-review — spec coverage for Step 2
 
-- §5.1 `src/lib/mcat/` modules → Tasks 2 (types), 3 (phase-0-template), 4 (foundation), 5 (plan), 7 (decompose), 8–9 (repository), 10 (materialize), 11 (snapshot).
-- §5 Supabase as source of truth, localStorage dropped → Task 4 removes the persistence functions; Task 13 Step 2 verifies.
-- §6 topic merge contract → `mergeTopicRows` in Task 8, tested.
-- §7 materialization payload with durable identity metadata → Task 10.
-- §8 `McatControlCenterSnapshot` shape + derivation rule → Tasks 2 and 11.
-- §14.2 repository calls the RPCs for multi-table mutations, plain upserts for single-table → Task 9.
-- §14.3 "today" via `toDateKey` only → conventions + snapshot uses the passed `today` string.
-- §14.6 deterministic `weakTopics` / `recentErrors` ordering → `rankWeakTopics` / `rankRecentErrors` in Task 11.
-- §4.5 / §14.5 idempotent, self-verifying, per-user-guarded decomposition; `state` retained → Tasks 7 and 12.
-- §14.1 reschedule keeps `planned` status → Task 5, tested in Task 6.
-- §14.8 step gate (test/typecheck/lint, no drift, no durable localStorage) → Task 13.
+- §5.1 `src/lib/mcat/` modules → Tasks 4 (types), 5 (phase-0-template), 6 (foundation), 7 (plan), 9 (decompose), 10–11 (repository), 12 (materialize), 13 (snapshot).
+- §5 Supabase as source of truth, localStorage dropped → Task 6 removes the persistence API; Task 16 Step 2 verifies, without banning the Step 3 timer mirror (amendment 15).
+- §3 decision 6 / §4.2 timer contract: Supabase durable, localStorage mirror → repository note in Task 11 (amendment 10); spec §3 wording aligned in the accompanying spec edit.
+- §6 topic merge contract → `mergeTopicRows`, tested (Task 10).
+- §7 materialization payload, durable `mcat_occurrence_id` as a first-class column + `generated_from` mirror → Tasks 3, 12.
+- §8 `McatControlCenterSnapshot` incl. `today.command` → Tasks 4, 13 (amendment 6).
+- §8 task actionability matched by `mcat_occurrence_id` → Task 13 (amendment 12).
+- §14.2 RPCs for multi-table mutations, plain upserts for single-table → Task 11.
+- §14.3 local-calendar week math, no UTC → `weekKey`/`isThisWeek` in Task 13 (amendment 5).
+- §14.6 deterministic `weakTopics` / `recentErrors` ordering, `created_at` preserved → Task 13 + `McatErrorLog.createdAt` in Task 6 (amendment 11).
+- §14.1 reschedule keeps `planned` → Task 7, tested in Task 8.
+- §4.5 / §14.5 idempotent, transactional, self-verifying decomposition; `state` retained → Tasks 9, 14, 15 (amendment 9).
+- §14 amendment 1: `McatPlanInstance` in `types.ts`, no import cycle → Task 4.
+- §14 amendment 2: every materializer field verified as a real column → Task 1.
+- §14 amendment 3: MCAT tasks fetched by `mcat_occurrence_id` → Task 10.
+- §14 amendments 4, 8: `McatSession.occurrenceId`, nullable confidence → Task 6, mapped in Task 10.
+- §14 amendment 13: pure mapper tests → Task 10.
+- §14 amendment 14: strengthened snapshot tests → Task 13.
+- §14.8 step gate → Task 16.
 
-`McatControlCenterStatus` (loading/partial/stale/error/unauthenticated) is defined here (Task 2) but produced by the **hook** in Step 3 — the snapshot function itself is pure and total.
+The legacy page is replaced with a placeholder in Task 2 so the module refactor never breaks the build; the real page is Step 3.

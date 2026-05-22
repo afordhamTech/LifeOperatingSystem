@@ -54,7 +54,7 @@ Deliver all 10 success criteria as one coherent "MCAT Study Control Center": the
 3. **Normalize the Foundation OS** out of the JSON blob into relational tables, with a one-time data migration.
 4. **Completion is "mark done now, log results later"** — decoupled, with a distinct "Needs logging" surface.
 5. **Full rebuild** of the page on a unified data service; split the 3233-line file into modules.
-6. **Supabase is the source of truth**; the localStorage-first / offline model is dropped (only the running session timer stays local).
+6. **Supabase is the source of truth**; the localStorage-first / offline model is dropped. The running session timer's durable store is `mcat_foundation_states.active_session`; localStorage keeps only an instant-resume mirror of it (written on pause/resume/stop/cancel, reconciled to the Supabase value on load).
 
 ## 4. Data model
 
