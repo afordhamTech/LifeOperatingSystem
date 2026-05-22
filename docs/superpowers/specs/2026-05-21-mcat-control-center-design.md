@@ -112,6 +112,7 @@ Deliver all 10 success criteria as one coherent "MCAT Study Control Center": the
 - `check (questions_attempted >= 0 and questions_correct >= 0 and questions_correct <= questions_attempted)`
 - `check (flashcards_made >= 0)`
 - Indexes: `(user_id, date)`, `(user_id, topic_id)`, `(user_id, occurrence_id)`.
+- `unique (occurrence_id) where occurrence_id is not null` — at most one plan-linked session per occurrence (hardening pass, §14.4). Ad-hoc sessions with a null `occurrence_id` are unconstrained.
 - `occurrence_id` is the link that makes "mark done, log later" work: it records which completed plan day a session belongs to, and therefore which completed days still need logging. `on delete set null` so a removed/changed occurrence never destroys the session.
 
 **`mcat_errors`** — one row per logged error. `id uuid primary key default gen_random_uuid()`.
@@ -261,14 +262,14 @@ Future MCAT days remain plan occurrences. Only the current / active / overdue ac
 | `overdue` | `McatPlanOccurrence[]` — `planned_date < today` and status `planned`/`available` | occurrences |
 | `needsLogging` | occurrences with status `completed` and no `mcat_sessions` row carrying their `occurrence_id` | occurrences + sessions |
 | `metrics` | `foundationProgressPct`, `overallAccuracy`, `streak`, `flashcardsDue`, `totalMinutes` | sessions/errors/topics/CARS |
-| `weakTopics` | the 5 merged topics with the highest `weakness` | topics |
-| `recentErrors` | the 5 most recent unresolved `mcat_errors` | errors |
+| `weakTopics` | top 5 merged topics, ordered per §14.6 | topics |
+| `recentErrors` | 10 most recent unresolved `mcat_errors`, ordered per §14.6 | errors |
 
 `planState.explanation` is the plain-English line satisfying success #1, e.g.:
 
 > Day 6 of 70 · Week 1 · 3 done · 2 days behind · this week targets 360 min.
 
-The function is total: missing or partial input yields `not_started` / `partial` planState — it never throws.
+The function is total: missing or partial input yields `not_started` / `partial` planState — it never throws. The hook wrapping `getMcatControlCenterSnapshot` also exposes a data-status flag (`unauthenticated` / `loading` / `ready` / `partial` / `stale` / `error`) so a failed query is never rendered as a clean snapshot — see §14.7.
 
 ## 9. Behaviors → success conditions
 
@@ -305,7 +306,7 @@ vitest is already configured. New and migrated tests:
 
 One rebuild, sequenced into six steps (not future phases):
 
-1. **Schema** — create the 4 tables with RLS, indexes, and CHECK constraints; add `universal_tasks.mcat_occurrence_id` + its partial unique index; add `mcat_foundation_states.stage`. Apply via MCP `apply_migration`; commit matching `.sql` files; run `get_advisors`. The `state` column is left intact — no data is moved yet.
+1. **Schema** — create the 4 tables with RLS, indexes, and CHECK constraints; add `universal_tasks.mcat_occurrence_id` + its partial unique index; add `mcat_foundation_states.stage`; create the MCAT RPC functions (§14.2). Apply via MCP `apply_migration`; commit matching `.sql` files; run `get_advisors`. The `state` column is left intact — no data is moved yet.
 2. **`src/lib/mcat/` data service** — `types`, the `foundation` / `phase-0-template` / `plan` moves, `repository`, `snapshot`, `materialize`, with unit tests. Ends by running the one-time, per-user-guarded data-decomposition script (`decomposeFoundationState` + `repository`), which now has the write path it depends on.
 3. **Hook + page rebuild** — `useMcatControlCenter`, the component split, React Query wiring; behavior parity plus the new `PlanStateCard` / `WeeklyProgressCard`.
 4. **Completion flow** — mark-done / log-later, `NeedsLoggingPanel`, `OverduePanel`, and the materialization contract wired into start / complete / skip / move.
@@ -318,3 +319,123 @@ One rebuild, sequenced into six steps (not future phases):
 - **Two `mcat_foundation_states` rows** — there are two user rows (one appears to be a test account). The data migration is per-user and idempotent, so both are handled safely; no special-casing needed.
 - **Advisors after DDL** — `get_advisors` must be run after step 1; pre-existing MCAT tables already mix RLS policy styles, and new findings should be resolved.
 - **`state` column drop** — step 6 is intentionally gated. The column must not be dropped until the relational path is confirmed in production.
+
+## 14. Hardening addendum
+
+Added after spec approval to constrain the implementation plan. The plan must not optimize for speed in a way that weakens the central contract: **Supabase is durable truth, occurrences are schedule truth, `universal_tasks` is actionable truth, `mcat_sessions` / `mcat_errors` / `mcat_topics` / `mcat_cars_entries` are analytics truth, and `McatControlCenterSnapshot` is the only read model both the MCAT page and the AI export consume.**
+
+### 14.1 State-transition table
+
+Every MCAT action and exactly what it writes. `—` = no change.
+
+| Action | instances | occurrences | universal_tasks | sessions | topics | errors | cars | meta¹ |
+|--------|-----------|-------------|-----------------|----------|--------|--------|------|-------|
+| Seed Phase 0 plan | insert 1 (if no active plan) | insert ≤70 missing days (`planned`) | — | — | — | — | — | — |
+| Start today's occurrence | — | target → `in_progress` (+`started_at`, `linked_task_id`); any other `in_progress` → `available` | create **or reuse** exactly 1 (`source=mcat_active_study`, `status=today`, identity metadata) | — | — | — | — | `active_session` set |
+| Mark done | — | target → `completed` (+`completed_at`) | linked task → done (+`completed_at`), if one exists | — | — | — | — | `active_session` cleared if running |
+| Log results later | — | — | — | insert 1 (`occurrence_id` set) | upsert 1 (mutable progress) | — | — | — |
+| Reschedule overdue occurrence | — | target → `moved` (`planned_date` → new, `moved_from_date` set) | linked task `due_date` → new, if one exists | — | — | — | — | — |
+| Skip with reason | — | target → `skipped` (+`skipped_at`, `skipped_reason`) | linked task archived (`archived_at` set), if one exists | — | — | — | — | — |
+| Resolve an error | — | — | — | — | — | target row `resolved` → true | — | — |
+| Update topic progress | — | — | — | — | upsert 1 (mutable progress / SRS fields) | — | — | — |
+| Complete linked universal task² | — | reconciled: linked occurrence → `completed` (+`completed_at` from task) | task → done (+`completed_at`) | — | — | — | — | — |
+
+¹ `meta` = `mcat_foundation_states` (per-user singleton). ² Completing the task from the Daily OS, not the MCAT page.
+
+Notes:
+- **Reconciliation:** the generic task system is not coupled to MCAT. When a linked task is completed from the Daily OS, the `repository` fetch path reconciles on next load — an occurrence whose `linked_task_id` task is done, but whose own status is not `completed`/`skipped`, is advanced to `completed`. This is the reverse of Mark done.
+- **One session per occurrence:** Log results inserts exactly one `mcat_sessions` row per occurrence (DB-enforced, §14.4); logging again for the same occurrence is rejected.
+- **Mark done never logs a session** — that is the entire point of "log later." A completed occurrence with no `mcat_sessions` row referencing it is the `needsLogging` state.
+- Logging a **CARS entry** (not among the nine actions above) inserts into `mcat_cars_entries` only; no other table changes.
+
+### 14.2 Transaction & atomicity rules
+
+Critical mutations touch more than one table and must not partially succeed. A browser Supabase client cannot wrap multiple `.from()` calls in a transaction, so every multi-table mutation is a **Postgres RPC function** called via `supabase.rpc()`:
+
+| RPC | Tables touched | Atomic guarantee |
+|-----|----------------|------------------|
+| `mcat_seed_phase0` | `mcat_plan_instances`, `mcat_plan_occurrences` | plan instance + 70 occurrences commit together or not at all |
+| `mcat_start_occurrence` | `mcat_plan_occurrences`, `universal_tasks` | occurrence activation + create-or-reuse of exactly one task (implements §7) |
+| `mcat_mark_done` | `mcat_plan_occurrences`, `universal_tasks` | occurrence + linked task complete together |
+| `mcat_log_session` | `mcat_sessions`, `mcat_topics` | session insert + topic-progress upsert commit together |
+| `mcat_skip_occurrence` | `mcat_plan_occurrences`, `universal_tasks` | occurrence skip + linked-task archive together |
+| `mcat_move_occurrence` | `mcat_plan_occurrences`, `universal_tasks` | occurrence reschedule + linked-task `due_date` together |
+
+Single-table mutations — resolve error, update topic progress, add CARS entry — are plain upserts; one statement is already atomic and needs no RPC.
+
+Rules:
+- If `mcat_log_session` fails the topic-progress upsert, the whole RPC rolls back — the session row is **not** inserted either, and the hook surfaces an error. The UI never reports analytics updated when they were not.
+- **Duplicate prevention is DB-enforced**, not a frontend concern: the occurrence key index, the `universal_tasks (user_id, mcat_occurrence_id)` partial unique index, the `mcat_sessions (occurrence_id)` partial unique index, and the `mcat_topics` primary key. RPCs use `on conflict` against these. Disabled buttons are UX only.
+- **RPC security:** all MCAT RPCs are declared `security invoker`, with `set search_path = ''` and fully schema-qualified table names. `invoker` is correct because every RPC only ever touches the caller's own rows, which RLS already enforces — `security definer` would bypass RLS and force every policy check to be re-implemented inside the function, a privilege-escalation risk for no benefit. Each RPC additionally filters by `user_id = (select auth.uid())` defensively.
+- The RPC functions are created as DB objects in implementation step 1.
+
+### 14.3 Timezone rules
+
+"Today" is the **user's local calendar date**, never a UTC instant.
+
+- `planned_date`, `seed_start_date`, `seed_end_date`, and every session/error/CARS `date` are `date` columns — calendar dates, not timestamps.
+- A single helper from `src/lib/date-helpers` (`toDateKey`) produces "today" as a local-calendar `YYYY-MM-DD` string. MCAT modules **must not** call `new Date().toISOString().slice(0, 10)` — that is UTC and rolls the date early or late for the user.
+- The existing code is inconsistent: `mcat-phase-0-template.ts` uses a local `localTodayKey()`, while `mcat-plan-occurrences.ts` uses `toISOString().slice(0, 10)` (UTC). The rebuild removes this split — all "today" derivation goes through `date-helpers`.
+- Snapshot `dayIndex` / `weekIndex` math: the difference between two `YYYY-MM-DD` calendar-date strings. Date arithmetic may parse both ends at UTC midnight (the difference is invariant), but both inputs must be local-calendar date strings — never mix a local string with a UTC-derived one.
+- Overdue detection compares calendar dates as strings: `occurrence.planned_date < toDateKey(today)`. No `Date`-instant comparison.
+
+### 14.4 Concurrency QA matrix
+
+| Case | Expected outcome | Enforced by |
+|------|------------------|-------------|
+| Double-click "Start today" | One task created; the second call reuses it | `universal_tasks (user_id, mcat_occurrence_id)` partial unique index + `mcat_start_occurrence` `on conflict` |
+| Two tabs start the same occurrence | One task; the slower tab reuses the row | same as above |
+| Mark done while a linked-task mutation is still pending | `mcat_mark_done` operates on committed state and is idempotent if already `completed`; result is consistent | RPC atomicity + React Query mutation serialization |
+| Log results twice for the same occurrence | The second insert is rejected | `mcat_sessions (occurrence_id) where occurrence_id is not null` partial unique index |
+| Reseed while plan rows already exist | Still exactly 70 occurrences; only missing days inserted | occurrence key unique index + `mcat_seed_phase0` insert-missing-only |
+| Wrong-user rows | Never read or written across users | RLS own-row policies; every query filtered by `user_id` |
+| Existing linked task present | Reused, never duplicated | create-or-reuse resolution (§7 step 2) |
+
+The create-or-reuse resolution and the insert-missing-only seed logic are unit-tested as pure functions (§11). The constraint-backed cases (unique indexes, RLS) are verified as integration/QA cases against a real Supabase instance.
+
+### 14.5 Migration safety checks
+
+The normalization migration must be reversible-by-retention and self-verifying:
+
+- All DDL is idempotent — `create table if not exists`, `create index if not exists`, `add column if not exists`.
+- The `mcat_foundation_states.state` blob is **retained** through this release; the decomposition reads it and never writes or deletes it.
+- The decomposition script (step 2) reports, per user, **before counts** (topics-with-progress, sessions, errors, CARS entries found in the blob) and **after counts** (rows inserted into each table), and asserts they match.
+- It prints a reconciliation report. For the known live data, the active account must show **2 sessions and 4 errors** migrated; the script aborts with no silent partial state if counts do not reconcile.
+- The decomposition is per-user guarded — it skips a user who already has normalized rows — so it is safe to re-run.
+- `mcat_foundation_states.state` is dropped only in implementation step 6, by a separate migration, gated on a manual production verification checklist — never in the same release as the decomposition.
+
+### 14.6 Deterministic ranking rules
+
+`weakTopics` and `recentErrors` use total, deterministic orderings — a final unique key guarantees a total order so results never reshuffle between loads:
+
+- **`weakTopics`** — top **5** merged topics. Sort: `weakness desc`, then `retest_urgency desc`, then `next_review_date asc nulls last`, then `topic_id asc`.
+- **`recentErrors`** — the **10** most recent unresolved errors. Sort: `date desc`, then `created_at desc`, then `id asc`.
+
+### 14.7 Snapshot data-status flags
+
+A failed query must never be presented as a clean snapshot. The hook returns `{ snapshot, status, failedQueries }`, where `status` is one of:
+
+- `unauthenticated` — no signed-in user; the page shows the log-in explanation.
+- `loading` — the initial fetch is in flight.
+- `ready` — all queries succeeded.
+- `partial` — non-critical queries failed (sessions / errors / CARS); the snapshot is built from what loaded, and the affected cards show an inline error.
+- `stale` — a background refetch failed; cached data is shown, flagged stale.
+- `error` — a **critical** query failed (plan instance, occurrences, or topics); no trustworthy snapshot can be built.
+
+Critical = plan instance + occurrences (schedule truth) + topics (the merge base). Analytics queries are non-critical.
+
+AI export behavior: if `status` is `error`, `useCanonicalPromptContext` **does not emit a normal MCAT block** — it emits a single explicit line, `"MCAT context unavailable — plan data failed to load; do not assume MCAT status."` If `status` is `partial` or `stale`, the MCAT block is emitted with a trailing `"(partial: <what> unavailable)"` warning. The export never presents failed or stale data as current truth.
+
+### 14.8 Implementation-step completion gates
+
+The six steps (§12) are one rebuild, but each step has a gate that must pass before the next begins:
+
+- `npm test` (vitest) passes, including the step's new tests.
+- `npm run typecheck` (`tsc -b`) passes.
+- `npm run lint` (`eslint .`) passes.
+- Any migration for the step is written, committed as a `.sql` file, and applied via MCP `apply_migration`; `get_advisors` shows no new findings for objects the step created.
+- No website ↔ Supabase drift is introduced — the data the page renders derives only from the snapshot, which derives only from Supabase.
+- No durable MCAT writes to localStorage are reintroduced — only the running session-timer mirror is permitted.
+- The central contract (intro of §14) remains intact.
+
+A step that cannot pass its gate is not done; the plan does not trade gate compliance for speed.
