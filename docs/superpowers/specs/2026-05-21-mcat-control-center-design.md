@@ -334,7 +334,7 @@ Every MCAT action and exactly what it writes. `—` = no change.
 | Start today's occurrence | — | target → `in_progress` (+`started_at`, `linked_task_id`); any other `in_progress` → `available` | create **or reuse** exactly 1 (`source=mcat_active_study`, `status=today`, identity metadata) | — | — | — | — | `active_session` set |
 | Mark done | — | target → `completed` (+`completed_at`) | linked task → done (+`completed_at`), if one exists | — | — | — | — | `active_session` cleared if running |
 | Log results later | — | — | — | insert 1 (`occurrence_id` set) | upsert 1 (mutable progress) | — | — | — |
-| Reschedule overdue occurrence | — | target → `moved` (`planned_date` → new, `moved_from_date` set) | linked task `due_date` → new, if one exists | — | — | — | — | — |
+| Reschedule overdue occurrence | — | `planned_date` → new, `moved_from_date` set, status reset to `planned` (stays actionable) | linked task `due_date` → new, if one exists | — | — | — | — | — |
 | Skip with reason | — | target → `skipped` (+`skipped_at`, `skipped_reason`) | linked task archived (`archived_at` set), if one exists | — | — | — | — | — |
 | Resolve an error | — | — | — | — | — | target row `resolved` → true | — | — |
 | Update topic progress | — | — | — | — | upsert 1 (mutable progress / SRS fields) | — | — | — |
@@ -347,6 +347,7 @@ Notes:
 - **One session per occurrence:** Log results inserts exactly one `mcat_sessions` row per occurrence (DB-enforced, §14.4); logging again for the same occurrence is rejected.
 - **Mark done never logs a session** — that is the entire point of "log later." A completed occurrence with no `mcat_sessions` row referencing it is the `needsLogging` state.
 - Logging a **CARS entry** (not among the nine actions above) inserts into `mcat_cars_entries` only; no other table changes.
+- **Reschedule keeps the occurrence actionable:** its status returns to `planned` (not a terminal `moved`), so a rescheduled day that later passes is still caught by overdue detection (§8 counts `planned`/`available`). `moved_from_date` records the original planned date as the rescheduled-audit marker.
 
 ### 14.2 Transaction & atomicity rules
 
