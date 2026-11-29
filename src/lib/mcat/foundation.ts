@@ -153,6 +153,8 @@ export type ActiveMcatSession = {
   isRunning: boolean;
   lastResumedAt: number | null;
   startedAt: number;
+  /** The plan day this timer was started for, if any (spec §15.6). */
+  occurrenceId?: string | null;
 };
 
 export function normalizeActiveMcatSession(value: unknown): ActiveMcatSession | null {
@@ -172,6 +174,7 @@ export function normalizeActiveMcatSession(value: unknown): ActiveMcatSession | 
     isRunning: session.isRunning,
     lastResumedAt: typeof session.lastResumedAt === "number" ? session.lastResumedAt : null,
     startedAt: typeof session.startedAt === "number" ? session.startedAt : Date.now(),
+    occurrenceId: typeof session.occurrenceId === "string" ? session.occurrenceId : null,
   };
 }
 
