@@ -440,3 +440,45 @@ The six steps (§12) are one rebuild, but each step has a gate that must pass be
 - The central contract (intro of §14) remains intact.
 
 A step that cannot pass its gate is not done; the plan does not trade gate compliance for speed.
+
+## 15. Revisions after re-review (2026-11-29)
+
+The step plans were re-reviewed against the code six months after they were written. These revisions supersede the matching parts of §4–§14. Everything not listed here stands.
+
+### 15.1 Restarting a stale plan
+The seeded plan's 70 days are in the past. Seeding stays insert-missing-only, so a new RPC, `mcat_restart_plan`, archives the active instance (`status = 'archived'`), skips its unfinished occurrences (`skipped_reason = 'Plan restarted'`), archives their open linked tasks, and seeds a fresh instance from a chosen start date — atomically. `PlanStateCard` shows a restart prompt when the plan is 7 or more days behind; the Today card offers it when the plan is complete.
+
+### 15.2 Legacy task index
+`universal_tasks_user_source_template_day_idx` (unique on user, source, template_key, template_day_index) was built for the abandoned "seed 70 tasks" approach. It would block materializing day N of any second plan instance, so it is narrowed to `source = 'mcat_phase_0_seed'`.
+
+### 15.3 RPC contract changes
+- Task inserts in `mcat_start_occurrence` use an explicit column list (like `mcat_log_session`), so table defaults apply and schema drift cannot null a NOT NULL column.
+- Every occurrence RPC checks the current status: start needs `planned | available | in_progress`; mark done rejects `skipped` and is a no-op on `completed`; skip rejects `completed`; move needs `planned | available | in_progress`.
+- `mcat_move_occurrence` takes `p_due_at timestamptz`, computed in the browser as local midnight, because `date::timestamptz` in the database is UTC midnight and shows a day early in US time zones.
+- `mcat_mark_done` takes an optional `p_completed_at`, used when reconciling a task completed in the Daily OS.
+- New `mcat_log_error` inserts an error and applies the legacy topic bump (weakness +1, retest urgency +1, "Not learned yet" → "Learning now") in one transaction. Adding an error is a two-table write, so it was missing from §14.1–§14.2.
+- `mcat_plan_occurrences.logging_dismissed_at` lets the user clear a completed day with nothing to log (for example days completed before session links existed). Dismissed days leave Needs logging.
+
+### 15.4 Daily OS reconciliation
+§14.1 row 9 is implemented in the loader: an occurrence that is still open while its linked task is `done` is marked completed (with the task's `completed_at`), then occurrences are re-read.
+
+### 15.5 Topic attribution
+Plan-day topics ("buffers", "amino acids") are free text and never equal catalog titles. An explicit template-topic → catalog-id map drives the topic used by Start and Log results. Unmapped plan days get no default topic, so the user chooses instead of silently logging against the wrong topic.
+
+### 15.6 Timer and Mark done
+The running-timer card (start, pause, resume, stop → log with actual minutes, cancel) is kept. Mark done with a running timer stops it and opens the log dialog prefilled with the actual minutes; closing the dialog is "log later".
+
+### 15.7 Today command states
+`unseeded | ready | overdue | in_progress | completed_needs_logging | plan_complete`. Today's own occurrence, once completed and not yet logged or dismissed, stays current so "Log results" is offered right away. `plan_complete` replaces the old fall-through that told a finished user to seed again.
+
+### 15.8 AI export
+The export reads the same React Query snapshot through a read-only hook with no timer state and no refetch on window focus, because the prompt hook is mounted on every route.
+
+### 15.9 Data decomposition
+One guard per user (zero rows across all four tables, checked once), multi-row inserts, topics reconciled along with sessions, errors and CARS. The generated SQL runs through `execute_sql` in a single transaction rather than `apply_migration`, so personal study notes never land in migration history.
+
+### 15.10 Migrations and verification
+The schema ships as two idempotent migration files (schema, then RPCs). The §14.4 concurrency matrix and every RPC behavior run in the vitest suite against embedded Postgres (PGlite) with Supabase's `auth.uid()` and roles stubbed. Applying to production waits until the Supabase project is reachable again; the runbook is `docs/superpowers/runbooks/mcat-control-center-rollout.md`.
+
+### 15.11 Page parity
+The original split dropped the Practice tab, the Phase 0 schedule view, the roadmap, and the idle-start card. They are kept. Commits stay green without a placeholder page: the localStorage API is removed in the same change that replaces the legacy page.
