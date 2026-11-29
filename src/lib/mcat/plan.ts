@@ -41,6 +41,8 @@ export type McatPlanOccurrence = {
   skipped_at?: string | null;
   skipped_reason?: string | null;
   moved_from_date?: string | null;
+  // Set when the user cleared a completed day with nothing to log (spec §15.3).
+  logging_dismissed_at?: string | null;
   linked_task_id: string | null;
   generated_from: Record<string, unknown>;
   created_at?: string;
@@ -135,6 +137,7 @@ export function normalizeMcatPlanOccurrence(
     skipped_at: raw.skipped_at ?? null,
     skipped_reason: raw.skipped_reason ?? null,
     moved_from_date: raw.moved_from_date ?? null,
+    logging_dismissed_at: raw.logging_dismissed_at ?? null,
     linked_task_id: raw.linked_task_id ?? null,
     generated_from: generatedFrom,
     created_at: raw.created_at,
