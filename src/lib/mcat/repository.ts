@@ -329,6 +329,24 @@ export async function upsertMcatTopicProgress(userId: string, row: McatTopicProg
   fail(error);
 }
 
+async function deleteOwnRow(table: string, userId: string, id: string): Promise<void> {
+  const { error } = await client().from(table).delete().eq("id", id).eq("user_id", userId);
+  fail(error);
+}
+
+/** Deleting a plan-linked session returns its day to "Needs logging". */
+export function deleteMcatSession(userId: string, sessionId: string): Promise<void> {
+  return deleteOwnRow("mcat_sessions", userId, sessionId);
+}
+
+export function deleteMcatCarsEntry(userId: string, entryId: string): Promise<void> {
+  return deleteOwnRow("mcat_cars_entries", userId, entryId);
+}
+
+export function deleteMcatError(userId: string, errorId: string): Promise<void> {
+  return deleteOwnRow("mcat_errors", userId, errorId);
+}
+
 /** Clear a completed day that has nothing to log (spec §15.3). */
 export async function dismissMcatOccurrenceLogging(userId: string, occurrenceId: string): Promise<void> {
   const { error } = await client()

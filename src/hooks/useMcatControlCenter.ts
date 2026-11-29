@@ -5,7 +5,7 @@ import { invalidateCanonicalPromptContext } from "@/hooks/useCanonicalPromptCont
 import { useMcatData } from "@/hooks/useMcatData";
 import { createMcatActions, type McatActions, type McatCarsInput, type McatLogPrefill, type McatLogSessionInput } from "@/lib/mcat/actions";
 import { readActiveSessionMirror, writeActiveSessionMirror } from "@/lib/mcat/active-session-mirror";
-import type { ActiveMcatSession, McatSrsRating } from "@/lib/mcat/foundation";
+import type { ActiveMcatSession, McatSrsRating, McatTopicStatus } from "@/lib/mcat/foundation";
 import { fetchMcatFoundationMeta, saveMcatActiveSession } from "@/lib/mcat/repository";
 
 const wallClock = () => Date.now();
@@ -119,6 +119,11 @@ export function useMcatControlCenter() {
     resolveError: (errorId: string, resolved: boolean) => run("Updating the error", (a) => a.resolveError(errorId, resolved)),
     addCarsEntry: (input: McatCarsInput) => run("Logging CARS practice", (a) => a.addCarsEntry(input)),
     reviewTopic: (topicId: string, rating: McatSrsRating) => run("Saving the review", (a) => a.reviewTopic(topicId, rating)),
+    setTopicStatus: (topicId: string, status: McatTopicStatus) =>
+      run("Updating the topic", (a) => a.setTopicStatus(topicId, status)),
+    deleteSession: (sessionId: string) => run("Deleting the session", (a) => a.deleteSession(sessionId)),
+    deleteCarsEntry: (entryId: string) => run("Deleting the CARS entry", (a) => a.deleteCarsEntry(entryId)),
+    deleteError: (errorId: string) => run("Deleting the error", (a) => a.deleteError(errorId)),
     startTimer: (topicId: string, occurrenceId: string | null = null) => buildActions()?.startTimer(topicId, occurrenceId),
     pauseTimer: () => buildActions()?.pauseTimer(),
     resumeTimer: () => buildActions()?.resumeTimer(),

@@ -17,6 +17,9 @@ vi.mock("./repository", () => ({
   insertMcatCarsEntry: vi.fn(async () => undefined),
   upsertMcatTopicProgress: vi.fn(async () => undefined),
   dismissMcatOccurrenceLogging: vi.fn(async () => undefined),
+  deleteMcatSession: vi.fn(async () => undefined),
+  deleteMcatCarsEntry: vi.fn(async () => undefined),
+  deleteMcatError: vi.fn(async () => undefined),
 }));
 
 const repo = await import("./repository");
@@ -157,5 +160,24 @@ describe("timer", () => {
     expect(timer.current).toMatchObject({ isRunning: false });
     actions.cancelTimer();
     expect(timer.current).toBeNull();
+  });
+});
+
+describe("edits and deletes", () => {
+  test("deleting a session, CARS entry, or error removes only that row for this user", async () => {
+    const { actions } = setup();
+    await actions.deleteSession("s1");
+    await actions.deleteCarsEntry("c1");
+    await actions.deleteError("e1");
+    expect(repo.deleteMcatSession).toHaveBeenCalledWith("user-1", "s1");
+    expect(repo.deleteMcatCarsEntry).toHaveBeenCalledWith("user-1", "c1");
+    expect(repo.deleteMcatError).toHaveBeenCalledWith("user-1", "e1");
+  });
+
+  test("changing a topic's status saves its progress row with the new status", async () => {
+    const { actions } = setup();
+    const topic = topics[0];
+    await actions.setTopicStatus(topic.id, "Reviewed");
+    expect(repo.upsertMcatTopicProgress).toHaveBeenCalledWith("user-1", expect.objectContaining({ topic_id: topic.id, status: "Reviewed", weakness: topic.weakness }));
   });
 });

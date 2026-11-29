@@ -1,10 +1,20 @@
 // Every MCAT mutation and timer operation, as plain functions over the
 // current snapshot (spec §14.1). The React hook binds them to state, toasts,
 // and query invalidation; keeping the logic here makes it testable in node.
-import { activeSessionElapsedMs, applyMcatSrsReview, type ActiveMcatSession, type McatSrsRating, type McatTopic } from "@/lib/mcat/foundation";
+import {
+  activeSessionElapsedMs,
+  applyMcatSrsReview,
+  type ActiveMcatSession,
+  type McatSrsRating,
+  type McatTopic,
+  type McatTopicStatus,
+} from "@/lib/mcat/foundation";
 import { buildOccurrenceTaskPayload, localMidnightIso } from "@/lib/mcat/materialize";
 import { applyErrorToTopic, applySessionToTopic, topicToProgressRow } from "@/lib/mcat/progress";
 import {
+  deleteMcatCarsEntry,
+  deleteMcatError,
+  deleteMcatSession,
   dismissMcatOccurrenceLogging,
   insertMcatCarsEntry,
   rpcLogError,
@@ -212,6 +222,22 @@ export function createMcatActions(deps: McatActionDeps) {
         errorTypes: input.errorTypes,
         minutes: nonNegativeInt(input.minutes),
       });
+    },
+
+    async setTopicStatus(topicId: string, status: McatTopicStatus): Promise<void> {
+      await upsertMcatTopicProgress(userId, topicToProgressRow({ ...topicById(topicId), status }));
+    },
+
+    async deleteSession(sessionId: string): Promise<void> {
+      await deleteMcatSession(userId, sessionId);
+    },
+
+    async deleteCarsEntry(entryId: string): Promise<void> {
+      await deleteMcatCarsEntry(userId, entryId);
+    },
+
+    async deleteError(errorId: string): Promise<void> {
+      await deleteMcatError(userId, errorId);
     },
 
     async reviewTopic(topicId: string, rating: McatSrsRating): Promise<void> {
