@@ -10,10 +10,28 @@ import {
   getWeeklyAccuracySeries,
   type McatFoundationState,
 } from "@/lib/mcat/foundation";
+import { getWeekStartDateKey } from "@/lib/date-helpers";
+import type { CarsEntry } from "@/lib/mcat/foundation";
 import type { McatControlCenterSnapshot } from "@/lib/mcat/types";
 
 export function formatAccuracy(correct: number, attempted: number): string {
   return attempted > 0 ? `${Math.round((correct / attempted) * 100)}%` : "—";
+}
+
+/** CARS passages per Monday-start week, oldest first, ending this week. */
+function carsPassagesPerWeek(entries: CarsEntry[], asOfDate: string, weeks: number) {
+  const thisWeek = new Date(`${getWeekStartDateKey(new Date(`${asOfDate}T12:00:00`))}T12:00:00`);
+  const starts = Array.from({ length: weeks }, (_, i) => {
+    const d = new Date(thisWeek);
+    d.setDate(d.getDate() - (weeks - 1 - i) * 7);
+    return getWeekStartDateKey(d);
+  });
+  const totals = new Map(starts.map((start) => [start, 0]));
+  for (const entry of entries) {
+    const start = getWeekStartDateKey(new Date(`${entry.date}T12:00:00`));
+    if (totals.has(start)) totals.set(start, (totals.get(start) ?? 0) + entry.passages);
+  }
+  return starts.map((weekStart) => ({ weekStart, passages: totals.get(weekStart) ?? 0 }));
 }
 
 function foundationState(snapshot: McatControlCenterSnapshot): McatFoundationState {
@@ -48,6 +66,7 @@ export function getMcatInsights(snapshot: McatControlCenterSnapshot) {
       .sort((a, b) => b.retestPriority - a.retestPriority)
       .slice(0, 8),
     carsAccuracy: formatAccuracy(carsCorrect, carsAttempted),
+    carsPassagesPerWeek: carsPassagesPerWeek(snapshot.carsEntries, snapshot.asOfDate, 6),
   };
 }
 

@@ -1,5 +1,5 @@
 // Display helpers shared by the MCAT components (ported from the legacy page).
-import type { McatPriorityLabel, McatTopicStatus } from "@/lib/mcat/foundation";
+import type { McatPriorityLabel, McatTopic, McatTopicStatus } from "@/lib/mcat/foundation";
 
 export { formatAccuracy } from "@/lib/mcat/insights";
 
@@ -37,3 +37,32 @@ export function formatDayLabel(dateKey: string): string {
 export function pluralize(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
+
+export const MCAT_CHART_COLORS = ["#6b87ae", "#9a7bbd", "#c39a4e", "#6a9a74", "#c97a73", "#8c8478", "#5d6d7e"];
+
+/** Copy text, falling back to a hidden textarea where the Clipboard API is blocked. */
+export async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand("copy");
+    document.body.removeChild(textarea);
+  }
+}
+
+/** Why a topic is worth studying now (ported from the legacy page). */
+export function topicRecommendationReason(topic: McatTopic | null): string {
+  if (!topic) return "Start with one foundation topic so the study queue has real data.";
+  if (topic.title === "Acid base chemistry") return "Acid-base chemistry supports buffers, titrations, and equilibrium.";
+  if (topic.priorityLabel === "CARS Always Available") return "CARS improves through frequent passages and exact miss classification.";
+  if (topic.flashcardsDue > 0) return `${topic.flashcardsDue} flashcards are due, so review will pay off quickly.`;
+  if (!topic.lastReviewed) return "This topic has not been revisited yet, so it needs a first clean pass.";
+  if (topic.weakness >= 7) return "It is still a weak foundation topic and can unlock related passages.";
+  return `${topic.unit} is useful enough to keep warm.`;
+}
+
+export const SRS_LABELS: Record<1 | 2 | 3 | 4, string> = { 1: "Again", 2: "Hard", 3: "Good", 4: "Easy" };

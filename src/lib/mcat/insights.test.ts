@@ -47,4 +47,10 @@ describe("getMcatInsights", () => {
   test("CARS accuracy is reported", () => {
     expect(insights.carsAccuracy).toBe("80%");
   });
+
+  test("CARS passages are counted per Monday-start week for the last 6 weeks", () => {
+    expect(insights.carsPassagesPerWeek).toHaveLength(6);
+    expect(insights.carsPassagesPerWeek.at(-1)).toEqual({ weekStart: "2026-06-01", passages: 2 });
+    expect(insights.carsPassagesPerWeek[0].weekStart).toBe("2026-04-27");
+  });
 });
