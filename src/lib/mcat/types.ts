@@ -88,6 +88,8 @@ export type McatMetrics = {
 
 /** The one read model both the page and the AI export render (spec §8). */
 export type McatControlCenterSnapshot = {
+  /** The local calendar date (YYYY-MM-DD) the snapshot was computed for. */
+  asOfDate: string;
   planState: McatPlanState;
   today: McatTodaySlice;
   weeklyProgress: McatWeeklyProgress;

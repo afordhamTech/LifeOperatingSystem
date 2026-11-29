@@ -225,6 +225,7 @@ export function getMcatControlCenterSnapshot(input: McatSnapshotInput): McatCont
   const summary = getMcatSummary(state, todayNoon);
 
   return {
+    asOfDate: input.today,
     planState,
     today: {
       occurrence,
