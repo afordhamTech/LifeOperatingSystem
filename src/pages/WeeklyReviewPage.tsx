@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Loader2, Save, Sparkles, Trophy, TrendingDown } from "lucide-react";
-import StatusRing, { getStatusColor } from "@/components/StatusRing";
+import StatusRing from "@/components/StatusRing";
+import { getStatusColor } from "@/lib/status-colors";
 import { SyncBadge } from "@/components/SyncBadge";
 import type {
   AcademicTaskRow,

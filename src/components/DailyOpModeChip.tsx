@@ -1,13 +1,6 @@
 import { Activity } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export function deriveDailyOpMode(realityScore: number, energy: number, sleepReadiness: number) {
-  if (sleepReadiness > 0 && sleepReadiness < 5) return "Recovery";
-  if (realityScore < 5 || energy < 4) return "Triage";
-  if (realityScore >= 7 && energy >= 7) return "Attack";
-  return "Steady";
-}
-
 type DailyOpModeChipProps = {
   mode: string;
   className?: string;

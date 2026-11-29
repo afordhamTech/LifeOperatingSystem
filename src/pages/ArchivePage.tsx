@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { EmptyState } from "@/components/EmptyState";
-import { getStatusColor } from "@/components/StatusRing";
+import { getStatusColor } from "@/lib/status-colors";
 import { SyncBadge } from "@/components/SyncBadge";
 import { EmptyStateCard, SegmentedModeTabs } from "@/components/ui-kit";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";

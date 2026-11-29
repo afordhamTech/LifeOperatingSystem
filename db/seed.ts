@@ -2,7 +2,7 @@ import { getDb } from "../api/queries/connection";
 // TODO: import tables from "./schema"
 
 async function seed() {
-  const db = getDb();
+  getDb(); // assign to `db` once seed inserts are added below
   console.log("Seeding database...");
 
   // TODO: insert seed data, e.g.

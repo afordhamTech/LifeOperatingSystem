@@ -60,9 +60,15 @@ export function invalidateCanonicalPromptContext() {
   window.dispatchEvent(new Event(LIFEEE_CONTEXT_INVALIDATE_EVENT));
 }
 
+const EMPTY_CONTEXT: PromptBuilderContext = {};
+
 export function useCanonicalPromptContext(): PromptBuilderContext {
   const { hasSupabaseConfig, userId } = useSupabaseSession();
-  const [context, setContext] = useState<PromptBuilderContext>({});
+  // Keyed by user so a previous account's context is never shown.
+  const [loaded, setLoaded] = useState<{ userId: string; context: PromptBuilderContext } | null>(
+    null,
+  );
+  const enabled = Boolean(hasSupabaseConfig && userId && supabase);
   const [reloadKey, setReloadKey] = useState(0);
 
   const today = useMemo(() => toDateKey(), []);
@@ -78,12 +84,10 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
   useEffect(() => {
     let active = true;
 
-    if (!hasSupabaseConfig || !userId || !supabase) {
-      setContext({});
-      return;
-    }
+    if (!enabled || !userId || !supabase) return;
 
     const client = supabase;
+    const loadUserId = userId;
 
     const load = async () => {
       const safe = async <T,>(promise: Promise<T>, fallback: T): Promise<T> => {
@@ -346,7 +350,7 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
         depthLearningSummary,
       };
 
-      setContext(next);
+      setLoaded({ userId: loadUserId, context: next });
     };
 
     void load();
@@ -354,7 +358,7 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
     return () => {
       active = false;
     };
-  }, [hasSupabaseConfig, today, userId, weekStart, reloadKey]);
+  }, [enabled, today, userId, weekStart, reloadKey]);
 
-  return context;
+  return enabled && loaded && loaded.userId === userId ? loaded.context : EMPTY_CONTEXT;
 }

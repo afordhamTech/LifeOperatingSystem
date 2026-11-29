@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import ChatGPTPrompt from "@/components/ChatGPTPrompt";
 import { EmptyState } from "@/components/EmptyState";
 import { PrivacyChip } from "@/components/PrivacyChip";
-import { getStatusColor } from "@/components/StatusRing";
+import { getStatusColor } from "@/lib/status-colors";
 import { SyncBadge } from "@/components/SyncBadge";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import {

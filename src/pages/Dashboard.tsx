@@ -20,8 +20,10 @@ import {
   Wrench,
 } from "lucide-react";
 import DailyLogPanel from "@/components/DailyLogPanel";
-import { DailyOpModeChip, deriveDailyOpMode } from "@/components/DailyOpModeChip";
-import StatusRing, { getStatusColor } from "@/components/StatusRing";
+import { DailyOpModeChip } from "@/components/DailyOpModeChip";
+import { deriveDailyOpMode } from "@/lib/daily-op-mode";
+import StatusRing from "@/components/StatusRing";
+import { getStatusColor } from "@/lib/status-colors";
 import { SyncBadge } from "@/components/SyncBadge";
 import DecisionLogCard from "@/components/DecisionLogCard";
 import DecisionsDueReviewPanel from "@/components/DecisionsDueReviewPanel";
