@@ -11,7 +11,7 @@ function memoryStorage() {
   };
 }
 
-const running = { topicId: "t1", elapsedMs: 1000, isRunning: true, lastResumedAt: 123, startedAt: 100 };
+const running = { topicId: "t1", elapsedMs: 1000, isRunning: true, lastResumedAt: 123, startedAt: 100, occurrenceId: "occ-1" };
 
 describe("running-timer mirror (spec §3 decision 6)", () => {
   test("round-trips a session and clears it with null", () => {
