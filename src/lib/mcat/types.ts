@@ -135,3 +135,13 @@ export type McatTopicProgressRow = {
   ease_factor: number;
   last_reviewed_at: string | null;
 };
+
+/** What seeding (or restarting) sends to mcat_seed_phase0 / mcat_restart_plan. */
+export type McatSeedPayload = {
+  templateKey: string;
+  phaseName: string;
+  seedStartDate: string;
+  seedEndDate: string;
+  totalPlannedMinutes: number;
+  occurrences: Record<string, unknown>[];
+};

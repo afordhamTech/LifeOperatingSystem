@@ -14,7 +14,7 @@ import {
   type McatTopic,
 } from "@/lib/mcat/foundation";
 import { normalizeMcatPlanOccurrence, type McatPlanOccurrence, type McatPlanOccurrenceStatus } from "@/lib/mcat/plan";
-import type { McatPlanInstance, McatTopicProgressRow } from "@/lib/mcat/types";
+import type { McatPlanInstance, McatSeedPayload, McatTopicProgressRow } from "@/lib/mcat/types";
 
 type Row = Record<string, unknown>;
 
@@ -218,15 +218,6 @@ export async function fetchMcatTasks(userId: string): Promise<Task[]> {
 }
 
 // ── RPC callers (atomic multi-table writes, spec §14.2) ─────────────────────
-
-export type McatSeedPayload = {
-  templateKey: string;
-  phaseName: string;
-  seedStartDate: string;
-  seedEndDate: string;
-  totalPlannedMinutes: number;
-  occurrences: Record<string, unknown>[];
-};
 
 export type McatSeedResult = { plan_instance_id: string; seed_start_date: string; occurrence_count: number };
 
