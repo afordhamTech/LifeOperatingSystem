@@ -19,7 +19,7 @@
 - `apply_migration` takes a `name` (snake_case) and the SQL `query`. Use the `name` given in each task; commit the same SQL as the file path given.
 - All DDL is idempotent (`if not exists`, `drop policy if exists` before `create policy`) per spec §14.5.
 - `public.set_updated_at()` already exists in the database (created by an earlier migration) — reuse it, do not redefine it.
-- **RPC payload rule:** the RPCs use `jsonb_populate_record`, which does **not** apply column defaults — a key that is absent or explicitly `null` in the payload becomes `null` in the row. The TypeScript caller (built in Step 2 of the rebuild) must therefore pass *complete* rows, including a generated `id` and `created_at`. Plan 1 only creates the functions; this rule is enforced by the Step 2 repository.
+- **RPC payload rule:** `mcat_start_occurrence` populates `universal_tasks` with `jsonb_populate_record`, which does **not** apply column defaults — so its task payload must be a *complete* row (the Step 2 materializer supplies every column, including `id`, `created_at`, `updated_at`). `mcat_log_session`, by contrast, uses **explicit column-list** inserts (Task 10), so `id` / `created_at` / `updated_at` fall back to their table defaults and the caller never has to supply them. Plan 1 only creates the functions.
 
 ---
 
@@ -68,10 +68,20 @@ from (values
 where not exists (
   select 1 from information_schema.columns
   where table_schema = 'public' and table_name = v.t and column_name = v.c
+)
+union all
+-- mcat_start_occurrence writes universal_tasks via jsonb_populate_record;
+-- the Step 2 materializer omits these three columns, so they must be nullable.
+select 'universal_tasks.' || v.c || ' is NOT NULL but the materializer omits it'
+from (values ('next_physical_action'), ('friction_type'), ('privacy_layer')) v(c)
+where exists (
+  select 1 from information_schema.columns
+  where table_schema = 'public' and table_name = 'universal_tasks'
+    and column_name = v.c and is_nullable = 'NO'
 );
 ```
 
-Expected: **0 rows**. If any row is returned, stop — the assumed baseline is wrong; investigate before continuing (the rest of this plan, and the entire rebuild, depend on these).
+Expected: **0 rows**. If any row is returned, stop — the assumed baseline is wrong; investigate before continuing (the rest of this plan, and the entire rebuild, depend on these). A `is NOT NULL` row means `mcat_start_occurrence`'s `universal_tasks` insert would fail — the Step 2 materializer (`buildOccurrenceTaskRow`) must be changed to set that column before the rebuild proceeds.
 
 - [ ] **Step 2: Verify the `on conflict` target indexes exist**
 
@@ -821,7 +831,7 @@ git commit -m "feat(mcat): add mcat_mark_done RPC"
 
 - [ ] **Step 1: Write the migration file**
 
-`p_session` is a complete `mcat_sessions` row and `p_topic` a complete `mcat_topics` row, both built in TypeScript. The session insert and the topic upsert commit together; if either fails, both roll back (spec §14.2). A second log for the same occurrence raises `unique_violation` from `mcat_sessions_occurrence_unique_idx` and the whole RPC rolls back (spec §14.4).
+Both writes use **explicit column lists**, not `jsonb_populate_record` — so `id`, `created_at`, and `updated_at` fall back to their table defaults and can never be inserted as explicit `NULL`s (the topic payload from the Step 2 hook carries only `topic_id` + the 14 mutable fields, no timestamps). The RPC reads each field from `p_session` / `p_topic` with explicit casts. The session insert and the topic upsert commit together; if either fails, both roll back (spec §14.2). A second log for the same occurrence raises `unique_violation` from `mcat_sessions_occurrence_unique_idx` and the whole RPC rolls back (spec §14.4).
 
 Before inserting, if the session links an occurrence, the RPC verifies that occurrence belongs to the caller — otherwise a known occurrence UUID could be used to insert against another user's occurrence and probe the global unique index.
 
@@ -829,6 +839,8 @@ Create `supabase/migrations/20260522090000_rpc_mcat_log_session.sql`:
 
 ```sql
 -- Insert a session and upsert the topic's progress atomically (spec §14.2).
+-- Explicit column lists: id / created_at / updated_at are omitted so their
+-- table defaults apply and can never be written as explicit NULLs.
 create or replace function public.mcat_log_session(
   p_session jsonb,
   p_topic jsonb
@@ -858,18 +870,51 @@ begin
     end if;
   end if;
 
-  insert into public.mcat_sessions
-  select (jsonb_populate_record(
-    null::public.mcat_sessions,
-    p_session || jsonb_build_object('user_id', v_uid)
-  )).*
+  insert into public.mcat_sessions (
+    user_id, occurrence_id, date, topic_id, minutes, questions_attempted,
+    questions_correct, confidence_before, confidence_after, mistake_types,
+    notes, flashcards_made
+  )
+  values (
+    v_uid,
+    v_occurrence_id,
+    (p_session->>'date')::date,
+    p_session->>'topic_id',
+    coalesce((p_session->>'minutes')::integer, 0),
+    coalesce((p_session->>'questions_attempted')::integer, 0),
+    coalesce((p_session->>'questions_correct')::integer, 0),
+    nullif(p_session->>'confidence_before', '')::integer,
+    nullif(p_session->>'confidence_after', '')::integer,
+    array(select jsonb_array_elements_text(coalesce(p_session->'mistake_types', '[]'::jsonb))),
+    p_session->>'notes',
+    coalesce((p_session->>'flashcards_made')::integer, 0)
+  )
   returning id into v_session_id;
 
-  insert into public.mcat_topics
-  select (jsonb_populate_record(
-    null::public.mcat_topics,
-    p_topic || jsonb_build_object('user_id', v_uid)
-  )).*
+  insert into public.mcat_topics (
+    user_id, topic_id, status, weakness, retest_urgency, questions_attempted,
+    questions_correct, explanation_confidence, retest_success, flashcards_due,
+    last_reviewed, last_retested, next_review_date, interval_days, ease_factor,
+    last_reviewed_at
+  )
+  values (
+    v_uid,
+    p_topic->>'topic_id',
+    coalesce(p_topic->>'status', 'Not learned yet'),
+    coalesce((p_topic->>'weakness')::numeric, 4),
+    coalesce((p_topic->>'retest_urgency')::numeric, 2),
+    coalesce((p_topic->>'questions_attempted')::integer, 0),
+    coalesce((p_topic->>'questions_correct')::integer, 0),
+    coalesce((p_topic->>'explanation_confidence')::numeric, 3),
+    coalesce((p_topic->>'retest_success')::numeric, 0),
+    coalesce((p_topic->>'flashcards_due')::integer, 0),
+    nullif(p_topic->>'last_reviewed', '')::date,
+    nullif(p_topic->>'last_retested', '')::date,
+    nullif(p_topic->>'next_review_date', '')::date,
+    coalesce((p_topic->>'interval_days')::integer, 0),
+    coalesce((p_topic->>'ease_factor')::numeric, 2.5),
+    nullif(p_topic->>'last_reviewed_at', '')::timestamptz
+  )
   on conflict (user_id, topic_id) do update set
     status = excluded.status,
     weakness = excluded.weakness,

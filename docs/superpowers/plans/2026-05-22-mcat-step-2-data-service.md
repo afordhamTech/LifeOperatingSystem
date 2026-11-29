@@ -21,13 +21,14 @@
 - Imports use the `@/` alias.
 - The repository never imports React. The hook/components (Step 3) consume it.
 - **"today" is always `toDateKey()` from `@/lib/date-helpers`** — never `new Date().toISOString().slice(0,10)`. No MCAT date math may pass through UTC midnight (spec §14.3).
-- **Why the legacy page is replaced first (Task 2):** the 3233-line `McatFoundationPage.tsx` depends on the Foundation OS localStorage API (`loadMcatFoundationState` etc.). Task 6 removes that API, which would break the page's typecheck. Task 2 swaps the page for a compiling placeholder so the refactor stays green; Step 3 of the rebuild builds the real page. Between Step 2 and Step 3 the `/mcat` route shows the placeholder — expected for an in-progress rebuild.
+- **Task ordering is build-safe:** the three legacy modules move (Tasks 4–6) before `types.ts` is created (Task 8), because `types.ts` imports from them. Every task leaves `npm run typecheck` green.
+- **Why the legacy page is replaced first (Task 2):** the 3233-line `McatFoundationPage.tsx` depends on the Foundation OS localStorage API (`loadMcatFoundationState` etc.). Task 5 removes that API, which would break the page's typecheck. Task 2 swaps the page for a compiling placeholder so the refactor stays green; Step 3 of the rebuild builds the real page. Between Step 2 and Step 3 the `/mcat` route shows the placeholder — expected for an in-progress rebuild.
 
 ---
 
 ## Task 1: Preflight — verify Step 1 schema is deployed
 
-- [ ] **Step 1: Verify Step 1 tables, RPCs, and the materializer's columns exist**
+- [ ] **Step 1: Verify the Step 1 tables, columns, and RPCs exist**
 
 Use the `execute_sql` MCP tool. Each returned row is a **missing** dependency — expected result is **zero rows**:
 
@@ -37,6 +38,13 @@ from (values ('mcat_topics'),('mcat_sessions'),('mcat_errors'),('mcat_cars_entri
 where not exists (
   select 1 from information_schema.tables
   where table_schema='public' and table_name=v.t
+)
+union all
+select 'missing column: universal_tasks.mcat_occurrence_id'
+where not exists (
+  select 1 from information_schema.columns
+  where table_schema='public' and table_name='universal_tasks'
+    and column_name='mcat_occurrence_id'
 )
 union all
 select 'missing function: ' || v.f
@@ -173,9 +181,211 @@ git commit -m "feat(mcat): preserve mcat_occurrence_id on the Task model"
 
 ---
 
-## Task 4: Create `src/lib/mcat/types.ts`
+## Task 4: Move the Phase 0 template into `src/lib/mcat/`
 
-Owns the shared `McatPlanInstance` type (so `repository.ts` and `types.ts` have no circular dependency, amendment 1), the snapshot types, and `McatTodayCommand` (amendment 6).
+`src/lib/mcat-phase-0-template.ts` is pure and unchanged. Relocate it.
+
+**Files:**
+- Move: `src/lib/mcat-phase-0-template.ts` → `src/lib/mcat/phase-0-template.ts`
+- Move: `src/lib/mcat-phase-0-template.test.ts` → `src/lib/mcat/phase-0-template.test.ts`
+
+- [ ] **Step 1: Move both files with git**
+
+```bash
+git mv src/lib/mcat-phase-0-template.ts src/lib/mcat/phase-0-template.ts
+git mv src/lib/mcat-phase-0-template.test.ts src/lib/mcat/phase-0-template.test.ts
+```
+
+- [ ] **Step 2: Update import paths**
+
+In `src/lib/mcat/phase-0-template.test.ts`, change the relative import `from "./mcat-phase-0-template"` to `from "./phase-0-template"`.
+
+Find every other importer and update it:
+Run: `grep -rln "mcat-phase-0-template" src --include="*.ts" --include="*.tsx"`
+For each result, replace `@/lib/mcat-phase-0-template` with `@/lib/mcat/phase-0-template`.
+
+- [ ] **Step 3: Verify**
+
+Run: `npx vitest run src/lib/mcat/phase-0-template.test.ts`
+Expected: PASS.
+Run: `npm run typecheck`
+Expected: exits 0.
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add -A
+git commit -m "refactor(mcat): move phase-0 template into lib/mcat"
+```
+
+---
+
+## Task 5: Move Foundation logic into `src/lib/mcat/foundation.ts`
+
+Moves `mcat-foundation.ts`, removes the localStorage API (spec §5), and applies three domain-type extensions the data service needs (amendments 4, 8, 11).
+
+**Files:**
+- Move: `src/lib/mcat-foundation.ts` → `src/lib/mcat/foundation.ts`
+- Modify: `src/lib/mcat/foundation.ts`
+- Modify: `src/hooks/useCanonicalPromptContext.ts`
+
+- [ ] **Step 1: Move the file**
+
+```bash
+git mv src/lib/mcat-foundation.ts src/lib/mcat/foundation.ts
+```
+
+- [ ] **Step 2: Remove the localStorage persistence functions**
+
+In `src/lib/mcat/foundation.ts`, delete entirely: `STORAGE_KEY`, `ACTIVE_SESSION_KEY`, `loadActiveSession`, `saveActiveSession`, `loadMcatFoundationState`, `saveMcatFoundationState`. Keep everything else — constants, all types, and all pure functions (`getSeedMcatTopics`, `createDefaultMcatFoundationState`, `normalizeMcatFoundationState`, `normalizeActiveMcatSession`, `activeSessionElapsedMs`, `applyMcatSrsReview`, `getMcatSummary`, `scoreMcatTopic`, `getFoundationProgress`, `getStudyStreak`, the series functions, etc.).
+
+- [ ] **Step 3: Extend `McatSession` — nullable confidence + occurrence link**
+
+In `src/lib/mcat/foundation.ts`, in the `McatSession` type:
+- change `confidenceBefore: number;` to `confidenceBefore: number | null;`
+- change `confidenceAfter: number;` to `confidenceAfter: number | null;`
+- add `occurrenceId?: string | null;`
+
+(Amendment 8: a null DB confidence must not be coerced to `0` — `0` is not a valid 1–10 confidence. Amendment 4: the snapshot needs the session→occurrence link for `needsLogging`.)
+
+- [ ] **Step 4: Extend `McatErrorLog` — created_at**
+
+In the `McatErrorLog` type, add `createdAt?: string | null;` (amendment 11 — `recentErrors` ranks by `created_at`, spec §14.6).
+
+- [ ] **Step 5: Repoint importers and stub the prompt hook**
+
+Run: `grep -rln "lib/mcat-foundation" src --include="*.ts" --include="*.tsx"`
+For each result, replace `@/lib/mcat-foundation` with `@/lib/mcat/foundation`.
+
+`src/hooks/useCanonicalPromptContext.ts` imports `getMcatDailyNextMove` and `loadMcatFoundationState`. `loadMcatFoundationState` no longer exists. Step 5 of the rebuild rewrites this hook properly; to keep this task's gate green, edit `useCanonicalPromptContext.ts` now: remove the `getMcatDailyNextMove` / `loadMcatFoundationState` imports, and replace the entire `// ── MCAT ──` block (the `try { ... } catch { ... }` that assigns `mcatSummary`) with:
+```typescript
+      // MCAT export is rebuilt in Step 5 of the MCAT rebuild.
+      const mcatSummary: string | undefined = undefined;
+```
+
+- [ ] **Step 6: Verify**
+
+Run: `npm run typecheck` — expected: exits 0.
+Run: `npm test` — expected: existing suite passes.
+
+If the confidence type change surfaces a type error, it will be inside `foundation.ts` itself or its tests (the legacy page is already a placeholder). Fix it at the exact site: a value read as a plain `number` becomes `number | null` — guard with `?? null` for storage or a `!= null` check before arithmetic. `getMcatSummary` and the series functions do not read `confidenceBefore`/`confidenceAfter`, so no change is expected there.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add -A
+git commit -m "refactor(mcat): move foundation into lib/mcat, drop localStorage, extend session/error types"
+```
+
+---
+
+## Task 6: Move the plan queue into `src/lib/mcat/plan.ts`
+
+Moves `mcat-plan-occurrences.ts`; the reschedule function keeps the occurrence actionable (`status: "planned"`, spec §14.1).
+
+**Files:**
+- Move: `src/lib/mcat-plan-occurrences.ts` → `src/lib/mcat/plan.ts`
+- Modify: `src/lib/mcat/plan.ts`
+
+- [ ] **Step 1: Move the file**
+
+```bash
+git mv src/lib/mcat-plan-occurrences.ts src/lib/mcat/plan.ts
+```
+
+- [ ] **Step 2: Update the internal import**
+
+In `src/lib/mcat/plan.ts`, change `from "@/lib/mcat-phase-0-template"` to `from "@/lib/mcat/phase-0-template"`.
+
+- [ ] **Step 3: Change `moveMcatPlanOccurrenceQueue` to keep the occurrence actionable**
+
+In `moveMcatPlanOccurrenceQueue`, replace the `movedOccurrence` constant so the status returns to `"planned"`:
+
+```typescript
+  const movedOccurrence: McatPlanOccurrence = {
+    ...normalizeMcatPlanOccurrence(occurrence),
+    status: "planned",
+    moved_from_date: occurrence.moved_from_date ?? occurrence.planned_date,
+    planned_date: input.plannedDate,
+  };
+```
+
+- [ ] **Step 4: Repoint importers**
+
+Run: `grep -rln "mcat-plan-occurrences" src --include="*.ts" --include="*.tsx"`
+For each result, replace `@/lib/mcat-plan-occurrences` with `@/lib/mcat/plan`. Known importer: `src/lib/lifeee-persistence.ts`.
+
+- [ ] **Step 5: Verify**
+
+Run: `npm run typecheck`
+Expected: exits 0.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add -A
+git commit -m "refactor(mcat): move plan queue into lib/mcat, keep rescheduled occurrences actionable"
+```
+
+---
+
+## Task 7: Move and fix the existing MCAT tests
+
+**Files:**
+- Move: `src/lib/mcat-plan-occurrences.test.ts` → `src/lib/mcat/plan.test.ts`
+- Move (if present): a `src/lib/mcat-foundation*.test.ts` → `src/lib/mcat/foundation.test.ts`
+
+- [ ] **Step 1: Find and move the test files**
+
+Run: `ls src/lib/mcat-*.test.ts 2>/dev/null`
+```bash
+git mv src/lib/mcat-plan-occurrences.test.ts src/lib/mcat/plan.test.ts
+```
+(Repeat `git mv` for a foundation test file if one exists → `src/lib/mcat/foundation.test.ts`.)
+
+- [ ] **Step 2: Update import paths inside the moved tests**
+
+In `src/lib/mcat/plan.test.ts`, change the module-under-test import to `from "./plan"` and any `from "./mcat-phase-0-template"` to `from "./phase-0-template"`.
+
+- [ ] **Step 3: Update the move-occurrence assertion**
+
+In `src/lib/mcat/plan.test.ts`, any assertion expecting `status === "moved"` after `moveMcatPlanOccurrenceQueue` must expect `"planned"`. If no such test exists, add:
+
+```typescript
+test("moveMcatPlanOccurrenceQueue keeps the occurrence actionable on the new date", () => {
+  const occurrences = generateMcatPhase0PlanOccurrences("2026-06-01", {
+    today: "2026-06-01",
+    planInstanceId: "plan-1",
+  });
+  const target = occurrences[0];
+  const result = moveMcatPlanOccurrenceQueue({
+    occurrences,
+    occurrenceId: target.id,
+    plannedDate: "2026-06-15",
+  });
+  expect(result.occurrence.status).toBe("planned");
+  expect(result.occurrence.planned_date).toBe("2026-06-15");
+  expect(result.occurrence.moved_from_date).toBe(target.planned_date);
+});
+```
+
+- [ ] **Step 4: Verify**
+
+Run: `npm test`
+Expected: all moved MCAT tests pass.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A
+git commit -m "test(mcat): move MCAT tests into lib/mcat, assert reschedule keeps planned status"
+```
+
+---
+
+## Task 8: Create `src/lib/mcat/types.ts`
+
+Owns the shared `McatPlanInstance` type (so `repository.ts` and `types.ts` have no circular dependency, amendment 1), the snapshot types, and `McatTodayCommand` (amendment 6). Created **after** the module moves so every import resolves (Fix B).
 
 **Files:**
 - Create: `src/lib/mcat/types.ts`
@@ -285,6 +495,12 @@ export type McatControlCenterSnapshot = {
   metrics: McatMetrics;
   weakTopics: McatTopic[];
   recentErrors: McatErrorLog[];
+  // Full collections, exposed so page components never reach past the
+  // snapshot (Fix D). The page consumes only McatControlCenterSnapshot.
+  topics: McatTopic[];
+  sessions: McatSession[];
+  errors: McatErrorLog[];
+  carsEntries: CarsEntry[];
 };
 
 // Everything the repository fetches, passed to getMcatControlCenterSnapshot.
@@ -304,215 +520,13 @@ export type McatSnapshotInput = {
 - [ ] **Step 2: Verify**
 
 Run: `npm run typecheck`
-Expected: fails only with "Cannot find module '@/lib/mcat/foundation'" / `plan` — those arrive in Tasks 5–7. No other errors.
+Expected: exits 0 — `foundation`, `phase-0-template`, and `plan` already exist (Tasks 4–6), so every import in `types.ts` resolves.
 
 - [ ] **Step 3: Commit**
 
 ```bash
 git add src/lib/mcat/types.ts
 git commit -m "feat(mcat): add data-service shared and snapshot types"
-```
-
----
-
-## Task 5: Move the Phase 0 template into `src/lib/mcat/`
-
-`src/lib/mcat-phase-0-template.ts` is pure and unchanged. Relocate it.
-
-**Files:**
-- Move: `src/lib/mcat-phase-0-template.ts` → `src/lib/mcat/phase-0-template.ts`
-- Move: `src/lib/mcat-phase-0-template.test.ts` → `src/lib/mcat/phase-0-template.test.ts`
-
-- [ ] **Step 1: Move both files with git**
-
-```bash
-git mv src/lib/mcat-phase-0-template.ts src/lib/mcat/phase-0-template.ts
-git mv src/lib/mcat-phase-0-template.test.ts src/lib/mcat/phase-0-template.test.ts
-```
-
-- [ ] **Step 2: Update import paths**
-
-In `src/lib/mcat/phase-0-template.test.ts`, change the relative import `from "./mcat-phase-0-template"` to `from "./phase-0-template"`.
-
-Find every other importer and update it:
-Run: `grep -rln "mcat-phase-0-template" src --include="*.ts" --include="*.tsx"`
-For each result, replace `@/lib/mcat-phase-0-template` with `@/lib/mcat/phase-0-template`.
-
-- [ ] **Step 3: Verify**
-
-Run: `npx vitest run src/lib/mcat/phase-0-template.test.ts`
-Expected: PASS.
-Run: `npm run typecheck`
-Expected: exits 0.
-
-- [ ] **Step 4: Commit**
-
-```bash
-git add -A
-git commit -m "refactor(mcat): move phase-0 template into lib/mcat"
-```
-
----
-
-## Task 6: Move Foundation logic into `src/lib/mcat/foundation.ts`
-
-Moves `mcat-foundation.ts`, removes the localStorage API (spec §5), and applies three domain-type extensions the data service needs (amendments 4, 8, 11).
-
-**Files:**
-- Move: `src/lib/mcat-foundation.ts` → `src/lib/mcat/foundation.ts`
-- Modify: `src/lib/mcat/foundation.ts`
-- Modify: `src/hooks/useCanonicalPromptContext.ts`
-
-- [ ] **Step 1: Move the file**
-
-```bash
-git mv src/lib/mcat-foundation.ts src/lib/mcat/foundation.ts
-```
-
-- [ ] **Step 2: Remove the localStorage persistence functions**
-
-In `src/lib/mcat/foundation.ts`, delete entirely: `STORAGE_KEY`, `ACTIVE_SESSION_KEY`, `loadActiveSession`, `saveActiveSession`, `loadMcatFoundationState`, `saveMcatFoundationState`. Keep everything else — constants, all types, and all pure functions (`getSeedMcatTopics`, `createDefaultMcatFoundationState`, `normalizeMcatFoundationState`, `normalizeActiveMcatSession`, `activeSessionElapsedMs`, `applyMcatSrsReview`, `getMcatSummary`, `scoreMcatTopic`, `getFoundationProgress`, `getStudyStreak`, the series functions, etc.).
-
-- [ ] **Step 3: Extend `McatSession` — nullable confidence + occurrence link**
-
-In `src/lib/mcat/foundation.ts`, in the `McatSession` type:
-- change `confidenceBefore: number;` to `confidenceBefore: number | null;`
-- change `confidenceAfter: number;` to `confidenceAfter: number | null;`
-- add `occurrenceId?: string | null;`
-
-(Amendment 8: a null DB confidence must not be coerced to `0` — `0` is not a valid 1–10 confidence. Amendment 4: the snapshot needs the session→occurrence link for `needsLogging`.)
-
-- [ ] **Step 4: Extend `McatErrorLog` — created_at**
-
-In the `McatErrorLog` type, add `createdAt?: string | null;` (amendment 11 — `recentErrors` ranks by `created_at`, spec §14.6).
-
-- [ ] **Step 5: Repoint importers and stub the prompt hook**
-
-Run: `grep -rln "lib/mcat-foundation" src --include="*.ts" --include="*.tsx"`
-For each result, replace `@/lib/mcat-foundation` with `@/lib/mcat/foundation`.
-
-`src/hooks/useCanonicalPromptContext.ts` imports `getMcatDailyNextMove` and `loadMcatFoundationState`. `loadMcatFoundationState` no longer exists. Step 5 of the rebuild rewrites this hook properly; to keep this task's gate green, edit `useCanonicalPromptContext.ts` now: remove the `getMcatDailyNextMove` / `loadMcatFoundationState` imports, and replace the entire `// ── MCAT ──` block (the `try { ... } catch { ... }` that assigns `mcatSummary`) with:
-```typescript
-      // MCAT export is rebuilt in Step 5 of the MCAT rebuild.
-      const mcatSummary: string | undefined = undefined;
-```
-
-- [ ] **Step 6: Verify**
-
-Run: `npm run typecheck` — expected: exits 0.
-Run: `npm test` — expected: existing suite passes.
-
-If the confidence type change surfaces a type error, it will be inside `foundation.ts` itself or its tests (the legacy page is already a placeholder). Fix it at the exact site: a value read as a plain `number` becomes `number | null` — guard with `?? null` for storage or a `!= null` check before arithmetic. `getMcatSummary` and the series functions do not read `confidenceBefore`/`confidenceAfter`, so no change is expected there.
-
-- [ ] **Step 7: Commit**
-
-```bash
-git add -A
-git commit -m "refactor(mcat): move foundation into lib/mcat, drop localStorage, extend session/error types"
-```
-
----
-
-## Task 7: Move the plan queue into `src/lib/mcat/plan.ts`
-
-Moves `mcat-plan-occurrences.ts`; the reschedule function keeps the occurrence actionable (`status: "planned"`, spec §14.1).
-
-**Files:**
-- Move: `src/lib/mcat-plan-occurrences.ts` → `src/lib/mcat/plan.ts`
-- Modify: `src/lib/mcat/plan.ts`
-
-- [ ] **Step 1: Move the file**
-
-```bash
-git mv src/lib/mcat-plan-occurrences.ts src/lib/mcat/plan.ts
-```
-
-- [ ] **Step 2: Update the internal import**
-
-In `src/lib/mcat/plan.ts`, change `from "@/lib/mcat-phase-0-template"` to `from "@/lib/mcat/phase-0-template"`.
-
-- [ ] **Step 3: Change `moveMcatPlanOccurrenceQueue` to keep the occurrence actionable**
-
-In `moveMcatPlanOccurrenceQueue`, replace the `movedOccurrence` constant so the status returns to `"planned"`:
-
-```typescript
-  const movedOccurrence: McatPlanOccurrence = {
-    ...normalizeMcatPlanOccurrence(occurrence),
-    status: "planned",
-    moved_from_date: occurrence.moved_from_date ?? occurrence.planned_date,
-    planned_date: input.plannedDate,
-  };
-```
-
-- [ ] **Step 4: Repoint importers**
-
-Run: `grep -rln "mcat-plan-occurrences" src --include="*.ts" --include="*.tsx"`
-For each result, replace `@/lib/mcat-plan-occurrences` with `@/lib/mcat/plan`. Known importer: `src/lib/lifeee-persistence.ts`.
-
-- [ ] **Step 5: Verify**
-
-Run: `npm run typecheck`
-Expected: exits 0.
-
-- [ ] **Step 6: Commit**
-
-```bash
-git add -A
-git commit -m "refactor(mcat): move plan queue into lib/mcat, keep rescheduled occurrences actionable"
-```
-
----
-
-## Task 8: Move and fix the existing MCAT tests
-
-**Files:**
-- Move: `src/lib/mcat-plan-occurrences.test.ts` → `src/lib/mcat/plan.test.ts`
-- Move (if present): a `src/lib/mcat-foundation*.test.ts` → `src/lib/mcat/foundation.test.ts`
-
-- [ ] **Step 1: Find and move the test files**
-
-Run: `ls src/lib/mcat-*.test.ts 2>/dev/null`
-```bash
-git mv src/lib/mcat-plan-occurrences.test.ts src/lib/mcat/plan.test.ts
-```
-(Repeat `git mv` for a foundation test file if one exists → `src/lib/mcat/foundation.test.ts`.)
-
-- [ ] **Step 2: Update import paths inside the moved tests**
-
-In `src/lib/mcat/plan.test.ts`, change the module-under-test import to `from "./plan"` and any `from "./mcat-phase-0-template"` to `from "./phase-0-template"`.
-
-- [ ] **Step 3: Update the move-occurrence assertion**
-
-In `src/lib/mcat/plan.test.ts`, any assertion expecting `status === "moved"` after `moveMcatPlanOccurrenceQueue` must expect `"planned"`. If no such test exists, add:
-
-```typescript
-test("moveMcatPlanOccurrenceQueue keeps the occurrence actionable on the new date", () => {
-  const occurrences = generateMcatPhase0PlanOccurrences("2026-06-01", {
-    today: "2026-06-01",
-    planInstanceId: "plan-1",
-  });
-  const target = occurrences[0];
-  const result = moveMcatPlanOccurrenceQueue({
-    occurrences,
-    occurrenceId: target.id,
-    plannedDate: "2026-06-15",
-  });
-  expect(result.occurrence.status).toBe("planned");
-  expect(result.occurrence.planned_date).toBe("2026-06-15");
-  expect(result.occurrence.moved_from_date).toBe(target.planned_date);
-});
-```
-
-- [ ] **Step 4: Verify**
-
-Run: `npm test`
-Expected: all moved MCAT tests pass.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add -A
-git commit -m "test(mcat): move MCAT tests into lib/mcat, assert reschedule keeps planned status"
 ```
 
 ---
@@ -1199,6 +1213,7 @@ export async function insertMcatCarsEntry(input: {
 
 // Direct topic-progress upsert — "Update topic progress" in the §14.1 table
 // (SRS review, manual edits). Logging a session goes through rpcLogSession.
+// supabase-js .upsert() omits unset keys, so created_at/updated_at defaults apply.
 export async function upsertMcatTopicProgress(
   userId: string, topicRow: Record<string, unknown>,
 ): Promise<void> {
@@ -1366,7 +1381,7 @@ git commit -m "feat(mcat): add occurrence-to-task materialization builder"
 
 ## Task 13: Create `src/lib/mcat/snapshot.ts`
 
-The pure read model both the page and the AI export consume (spec §8). Plan progress from occurrences, task actionability from tasks (matched by `mcat_occurrence_id`), analytics from sessions/errors/topics/CARS (spec §7 point 5). Total — never throws. All week math is local-calendar (spec §14.3).
+The pure read model both the page and the AI export consume (spec §8). Plan progress from occurrences, task actionability from tasks (matched by `mcat_occurrence_id`), analytics from sessions/errors/topics/CARS (spec §7 point 5). It also passes through the full `topics`/`sessions`/`errors`/`carsEntries` collections (Fix D). Total — never throws. All week math is local-calendar (spec §14.3).
 
 **Files:**
 - Create: `src/lib/mcat/snapshot.ts`
@@ -1401,6 +1416,14 @@ describe("getMcatControlCenterSnapshot", () => {
     expect(snap.today.command.state).toBe("unseeded");
     expect(snap.overdue).toEqual([]);
     expect(snap.needsLogging).toEqual([]);
+  });
+
+  test("passes through the full collections (Fix D)", () => {
+    const snap = getMcatControlCenterSnapshot(baseInput());
+    expect(snap.topics.length).toBe(getSeedMcatTopics().length);
+    expect(snap.sessions).toEqual([]);
+    expect(snap.errors).toEqual([]);
+    expect(snap.carsEntries).toEqual([]);
   });
 
   test("partial seed (fewer than 70 occurrences) -> status partial", () => {
@@ -1444,7 +1467,6 @@ describe("getMcatControlCenterSnapshot", () => {
     const occ = generateMcatPhase0PlanOccurrences("2026-06-01", {
       today: "2026-06-10", planInstanceId: "plan-1",
     });
-    // simulate a reschedule: day 1 moved forward, still 'planned'
     occ[0] = { ...occ[0], status: "planned", planned_date: "2026-06-20",
                moved_from_date: occ[0].planned_date };
     const snap = getMcatControlCenterSnapshot(
@@ -1470,7 +1492,6 @@ describe("getMcatControlCenterSnapshot", () => {
   });
 
   test("week math does not shift across a timezone boundary", () => {
-    // 2026-06-01 is a Monday; a session that day is in the same week.
     const snap = getMcatControlCenterSnapshot(baseInput({
       today: "2026-06-01",
       sessions: [{
@@ -1488,7 +1509,6 @@ describe("getMcatControlCenterSnapshot", () => {
     const topics = getSeedMcatTopics().map((t, i) => ({ ...t, weakness: i < 6 ? 9 : 1 }));
     const snap = getMcatControlCenterSnapshot(baseInput({ topics }));
     expect(snap.weakTopics).toHaveLength(5);
-    // equal weakness -> later keys decide; result is stable across runs
     const again = getMcatControlCenterSnapshot(baseInput({ topics }));
     expect(snap.weakTopics.map((t) => t.id)).toEqual(again.weakTopics.map((t) => t.id));
   });
@@ -1780,6 +1800,11 @@ export function getMcatControlCenterSnapshot(
     },
     weakTopics: rankWeakTopics(input),
     recentErrors: rankRecentErrors(input.errors),
+    // Full collections, passed through so components consume only the snapshot.
+    topics: input.topics,
+    sessions: input.sessions,
+    errors: input.errors,
+    carsEntries: input.carsEntries,
   };
 }
 ```
@@ -1789,7 +1814,7 @@ Note for Step 3: confirm the exact parameter type and shape of `getMcatSummary`,
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npx vitest run src/lib/mcat/snapshot.test.ts`
-Expected: PASS — all ten tests green.
+Expected: PASS — all eleven tests green.
 
 - [ ] **Step 5: Verify the project typechecks**
 
@@ -2042,24 +2067,26 @@ If Steps 1–3 pass, Step 2 of the rebuild is complete and Step 3 (page rebuild)
 
 ## Self-review — spec coverage for Step 2
 
-- §5.1 `src/lib/mcat/` modules → Tasks 4 (types), 5 (phase-0-template), 6 (foundation), 7 (plan), 9 (decompose), 10–11 (repository), 12 (materialize), 13 (snapshot).
-- §5 Supabase as source of truth, localStorage dropped → Task 6 removes the persistence API; Task 16 Step 2 verifies, without banning the Step 3 timer mirror (amendment 15).
+- §5.1 `src/lib/mcat/` modules → Tasks 8 (types), 4 (phase-0-template), 5 (foundation), 6 (plan), 9 (decompose), 10–11 (repository), 12 (materialize), 13 (snapshot).
+- §5 Supabase as source of truth, localStorage dropped → Task 5 removes the persistence API; Task 16 Step 2 verifies, without banning the Step 3 timer mirror (amendment 15).
 - §3 decision 6 / §4.2 timer contract: Supabase durable, localStorage mirror → repository note in Task 11 (amendment 10); spec §3 wording aligned in the accompanying spec edit.
 - §6 topic merge contract → `mergeTopicRows`, tested (Task 10).
 - §7 materialization payload, durable `mcat_occurrence_id` as a first-class column + `generated_from` mirror → Tasks 3, 12.
-- §8 `McatControlCenterSnapshot` incl. `today.command` → Tasks 4, 13 (amendment 6).
+- §8 `McatControlCenterSnapshot` incl. `today.command` and the full `topics`/`sessions`/`errors`/`carsEntries` collections → Tasks 8, 13 (amendment 6, Fix D).
 - §8 task actionability matched by `mcat_occurrence_id` → Task 13 (amendment 12).
 - §14.2 RPCs for multi-table mutations, plain upserts for single-table → Task 11.
 - §14.3 local-calendar week math, no UTC → `weekKey`/`isThisWeek` in Task 13 (amendment 5).
-- §14.6 deterministic `weakTopics` / `recentErrors` ordering, `created_at` preserved → Task 13 + `McatErrorLog.createdAt` in Task 6 (amendment 11).
-- §14.1 reschedule keeps `planned` → Task 7, tested in Task 8.
+- §14.6 deterministic `weakTopics` / `recentErrors` ordering, `created_at` preserved → Task 13 + `McatErrorLog.createdAt` in Task 5 (amendment 11).
+- §14.1 reschedule keeps `planned` → Task 6, tested in Task 7.
 - §4.5 / §14.5 idempotent, transactional, self-verifying decomposition; `state` retained → Tasks 9, 14, 15 (amendment 9).
-- §14 amendment 1: `McatPlanInstance` in `types.ts`, no import cycle → Task 4.
+- §14 amendment 1: `McatPlanInstance` in `types.ts`, no import cycle → Task 8.
 - §14 amendment 2: every materializer field verified as a real column → Task 1.
 - §14 amendment 3: MCAT tasks fetched by `mcat_occurrence_id` → Task 10.
-- §14 amendments 4, 8: `McatSession.occurrenceId`, nullable confidence → Task 6, mapped in Task 10.
+- §14 amendments 4, 8: `McatSession.occurrenceId`, nullable confidence → Task 5, mapped in Task 10.
 - §14 amendment 13: pure mapper tests → Task 10.
 - §14 amendment 14: strengthened snapshot tests → Task 13.
 - §14.8 step gate → Task 16.
+- Fix B (review): `types.ts` is created after the module moves (Task 8 follows Tasks 4–6) so every task leaves the build green.
+- Fix D (review): `topics`/`sessions`/`errors`/`carsEntries` are on `McatControlCenterSnapshot` from the start — Steps 3–4 never mutate the snapshot type.
 
 The legacy page is replaced with a placeholder in Task 2 so the module refactor never breaks the build; the real page is Step 3.
