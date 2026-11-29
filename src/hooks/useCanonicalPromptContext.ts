@@ -36,7 +36,7 @@ import {
 } from "@/lib/today-decision-loop";
 import { aggregateExecutionStats } from "@/lib/execution-truth";
 import { buildPlanningSnapshot, summarizePlanningSnapshot } from "@/lib/planning-engine";
-import { getMcatDailyNextMove, loadMcatFoundationState } from "@/lib/mcat-foundation";
+import { getMcatDailyNextMove, loadMcatFoundationState } from "@/lib/mcat/foundation";
 import { calcNutritionStatus } from "@/lib/calculations";
 import type { PromptBuilderContext } from "@/lib/prompt-builders";
 

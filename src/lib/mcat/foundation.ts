@@ -76,11 +76,14 @@ export type McatSession = {
   minutes: number;
   questionsAttempted: number;
   questionsCorrect: number;
-  confidenceBefore: number;
-  confidenceAfter: number;
+  // null = not recorded; 0 is not a valid 1–10 confidence.
+  confidenceBefore: number | null;
+  confidenceAfter: number | null;
   mistakeTypes: AnyMcatErrorType[];
   notes: string;
   flashcardsMade: number;
+  // The plan day this session logs (spec §4.1); null for ad-hoc sessions.
+  occurrenceId?: string | null;
 };
 
 export type McatErrorLog = {
@@ -90,6 +93,8 @@ export type McatErrorLog = {
   type: AnyMcatErrorType;
   note: string;
   resolved: boolean;
+  // Insert time; the final tie-breaker for recentErrors (spec §14.6).
+  createdAt?: string | null;
 };
 
 export type CarsEntry = {

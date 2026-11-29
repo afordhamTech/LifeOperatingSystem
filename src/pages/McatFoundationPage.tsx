@@ -74,14 +74,14 @@ import {
   type McatTopic,
   type McatSrsRating,
   type McatTopicStatus,
-} from "@/lib/mcat-foundation";
+} from "@/lib/mcat/foundation";
 import {
   MCAT_PHASE_0_TEMPLATE,
   MCAT_PHASE_0_TEMPLATE_KEY,
   MCAT_PHASE_REGISTRY,
   MCAT_PREP_SYSTEM_TAGLINE,
   MCAT_PHASE_0_SOURCE,
-} from "@/lib/mcat-phase-0-template";
+} from "@/lib/mcat/phase-0-template";
 import {
   MCAT_ACTIVE_STUDY_SOURCE,
   MCAT_COMMITTED_STUDY_SOURCE,
@@ -97,7 +97,7 @@ import {
   type McatPlanOccurrence,
   type McatPlanOccurrenceSummary,
   type McatTodayCommand,
-} from "@/lib/mcat-plan-occurrences";
+} from "@/lib/mcat/plan";
 import {
   createMcatPlanInstance,
   fetchActiveMcatPlanInstance,

@@ -27,7 +27,7 @@ import {
   normalizeMcatPlanOccurrence,
   type McatPlanOccurrence,
   type McatPlanOccurrenceStatus,
-} from "@/lib/mcat-plan-occurrences";
+} from "@/lib/mcat/plan";
 import { supabase } from "@/lib/supabase-client";
 
 export type LifeeeSyncStatus =

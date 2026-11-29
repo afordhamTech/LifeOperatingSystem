@@ -45,7 +45,7 @@ import type {
 import { calcNutritionStatus } from "@/lib/calculations";
 import { calculateWeeklyLifeScore } from "@/lib/life-scoring";
 import { toDateKey } from "@/lib/date-helpers";
-import { getMcatDailyNextMove, loadMcatFoundationState } from "@/lib/mcat-foundation";
+import { getMcatDailyNextMove, loadMcatFoundationState } from "@/lib/mcat/foundation";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { Link } from "react-router";
 import {

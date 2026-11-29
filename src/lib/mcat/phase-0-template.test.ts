@@ -10,7 +10,7 @@ import {
   getMcatPhase0WeekPlan,
   getMissingMcatPhase0Tasks,
   summarizeMcatPhase0SeedStatus,
-} from "@/lib/mcat-phase-0-template";
+} from "@/lib/mcat/phase-0-template";
 
 const SEED = "2026-05-14";
 const TODAY = "2026-05-14";
