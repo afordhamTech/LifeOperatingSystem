@@ -148,7 +148,7 @@ Contents (spec §4.1–§4.3, §15.2–§15.3): the four tables with RLS, own-ro
 
 - [ ] Verify typecheck + lint. Commit.
 
-### Task D2–D3: Components
+### Task D2: Components
 
 **Files:** Create under `src/components/mcat/`: `primitives.tsx` (HeroStat, Metric, MiniMetric, NumberField, RangeField, status/priority styles), `PlanStateCard`, `TodayCommandCard`, `ActiveSessionCard`, `IdleStartCard`, `WeeklyProgressCard`, `OverduePanel`, `NeedsLoggingPanel`, `PlanScheduleCard`, `RoadmapCard`, `PracticeTab`, `TopicsTab`, `CarsTab`, `ReviewTab`, `LogSessionDialog`, `TopicDetailDialog`, `SkipOccurrenceDialog`, `MoveOccurrenceDialog`, `RestartPlanDialog`.
 
