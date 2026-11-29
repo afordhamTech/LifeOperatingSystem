@@ -88,6 +88,7 @@ export type UniversalTaskRow = {
   linked_anchor_id: string | null;
   routine_instance_id?: string | null;
   routine_occurrence_index?: number | null;
+  mcat_occurrence_id?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -783,6 +784,9 @@ export function taskToRow(userId: string, task: Task, currentEnergy: number) {
     linked_anchor_id: task.linked_anchor_id ?? null,
     routine_instance_id: task.routine_instance_id ?? null,
     routine_occurrence_index: task.routine_occurrence_index ?? null,
+    // Only MCAT tasks send the link, so ordinary task saves never depend on
+    // the column (and an upsert without it leaves an existing link intact).
+    ...(task.mcat_occurrence_id ? { mcat_occurrence_id: task.mcat_occurrence_id } : {}),
   };
 }
 
@@ -835,6 +839,7 @@ export function rowToTask(row: UniversalTaskRow): Task {
     linked_anchor_id: row.linked_anchor_id ?? null,
     routine_instance_id: row.routine_instance_id ?? null,
     routine_occurrence_index: row.routine_occurrence_index ?? null,
+    mcat_occurrence_id: row.mcat_occurrence_id ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   });
