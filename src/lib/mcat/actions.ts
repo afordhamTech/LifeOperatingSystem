@@ -124,12 +124,19 @@ export function createMcatActions(deps: McatActionDeps) {
 
   const cancelTimer = () => timer.set(null);
 
+  /** Point the running (or paused) timer at a different topic. */
+  const setTimerTopic = (topicId: string) => {
+    const current = timer.get();
+    if (current) timer.set({ ...current, topicId });
+  };
+
   return {
     startTimer,
     pauseTimer,
     resumeTimer,
     stopTimer,
     cancelTimer,
+    setTimerTopic,
 
     async seedPlan(): Promise<void> {
       await rpcSeedPhase0(buildSeedPayload(seedStartFor(deps.planInstance, today)));

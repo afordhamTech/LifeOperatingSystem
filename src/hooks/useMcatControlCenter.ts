@@ -129,6 +129,7 @@ export function useMcatControlCenter() {
     resumeTimer: () => buildActions()?.resumeTimer(),
     stopTimer: (): McatLogPrefill | null => buildActions()?.stopTimer() ?? null,
     cancelTimer: () => buildActions()?.cancelTimer(),
+    setTimerTopic: (topicId: string) => buildActions()?.setTimerTopic(topicId),
   };
 }
 

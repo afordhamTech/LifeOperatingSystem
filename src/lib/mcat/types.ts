@@ -55,6 +55,12 @@ export type McatTodayCommand = {
   learningType: string | null;
   dayLabel: string | null;
   state: McatTodayCommandState;
+  /** Why this is the next thing to do. */
+  why: string;
+  /** What "done" looks like for this block. */
+  successCondition: string;
+  /** One-line nudge shown above the command. */
+  guidance: string;
 };
 
 export type McatWeeklyProgress = {

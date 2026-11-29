@@ -5,7 +5,7 @@
 import { getWeekStartDateKey, toDateKey } from "@/lib/date-helpers";
 import { getFoundationProgress, getMcatSummary, getStudyStreak, type McatFoundationState } from "@/lib/mcat/foundation";
 import { MCAT_PHASE_0_TEMPLATE } from "@/lib/mcat/phase-0-template";
-import type { McatPlanOccurrence } from "@/lib/mcat/plan";
+import { successConditionForLearningType, type McatPlanOccurrence } from "@/lib/mcat/plan";
 import { rankRecentErrors, rankWeakTopics } from "@/lib/mcat/ranking";
 import type {
   McatControlCenterSnapshot,
@@ -131,33 +131,65 @@ function buildTodayCommand(
   occurrence: McatPlanOccurrence | null,
   planState: McatPlanState,
 ): McatTodayCommand {
+  const empty = { estimatedMinutes: null, topic: null, learningType: null, dayLabel: null };
   if (!planState.seeded) {
     return {
-      label: "Start the Phase 0 plan", description: "Generate your 70-day Phase 0 study plan to begin.",
-      primaryAction: "Start Phase 0 plan", estimatedMinutes: null, topic: null, learningType: null,
-      dayLabel: null, state: "unseeded",
+      ...empty,
+      label: "Start the Phase 0 plan",
+      description: "Generate your 70-day Phase 0 study plan to begin.",
+      primaryAction: "Start Phase 0 plan",
+      state: "unseeded",
+      why: "Phase 0 builds the foundation the later MCAT phases sit on.",
+      successCondition: "70 plan days are generated, starting today.",
+      guidance: "Set up the plan first.",
     };
   }
   if (!occurrence) {
     return {
+      ...empty,
       label: "Phase 0 is finished",
       description: "Every plan day is done or skipped. Start a new plan when you're ready for another round.",
-      primaryAction: "Start a new plan", estimatedMinutes: null, topic: null, learningType: null,
-      dayLabel: null, state: "plan_complete",
+      primaryAction: "Start a new plan",
+      state: "plan_complete",
+      why: "All 70 plan days are done or skipped.",
+      successCondition: "Review your weakest topics before starting another round.",
+      guidance: "Phase 0 is done. Review weak topics or start a new plan.",
     };
   }
+
+  const dayLabel = `Day ${occurrence.template_day_index} of 70`;
+  const overdue = (occurrence.status === "planned" || occurrence.status === "available") && occurrence.planned_date < input.today;
   const base = {
     label: occurrence.title,
     description: occurrence.description ?? "",
     estimatedMinutes: occurrence.estimated_minutes,
     topic: occurrence.topic,
     learningType: occurrence.learning_type,
-    dayLabel: `Day ${occurrence.template_day_index} of 70`,
+    dayLabel,
+    why:
+      `${dayLabel} keeps Phase 0 chronological: start it, finish it, then advance.` +
+      (overdue ? ` It was planned for ${occurrence.planned_date}.` : ""),
+    successCondition: successConditionForLearningType(occurrence.learning_type, occurrence.topic),
   };
-  if (occurrence.status === "in_progress") return { ...base, primaryAction: "Mark done", state: "in_progress" };
-  if (occurrence.status === "completed") return { ...base, primaryAction: "Log results", state: "completed_needs_logging" };
-  if (occurrence.planned_date < input.today) return { ...base, primaryAction: "Start (catch up)", state: "overdue" };
-  return { ...base, primaryAction: "Start", state: "ready" };
+  if (occurrence.status === "in_progress") {
+    return { ...base, primaryAction: "Mark done", state: "in_progress", guidance: "Finish this block, then mark it done." };
+  }
+  if (occurrence.status === "completed") {
+    return { ...base, primaryAction: "Log results", state: "completed_needs_logging", guidance: "Log what happened while it's fresh." };
+  }
+  if (overdue) {
+    return { ...base, primaryAction: "Start (catch up)", state: "overdue", guidance: "Catch up in order, one day at a time." };
+  }
+  const loggedToday =
+    input.sessions.some((s) => s.date === input.today) || input.carsEntries.some((c) => c.date === input.today);
+  return {
+    ...base,
+    primaryAction: "Start",
+    state: "ready",
+    guidance: loggedToday
+      ? "You've already logged today. Review mistakes, or stop here."
+      : "Do this first. Don't browse topics until it's logged.",
+  };
 }
 
 function buildWeeklyProgress(input: McatSnapshotInput, planState: McatPlanState): McatWeeklyProgress {

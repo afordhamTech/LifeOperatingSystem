@@ -257,7 +257,7 @@ function commitStatusForDate(plannedDate: string, today: string) {
   return plannedDate <= today ? "today" : "scheduled";
 }
 
-function successConditionForLearningType(learningType: string, topic: string | null) {
+export function successConditionForLearningType(learningType: string, topic: string | null) {
   const normalized = learningType.toLowerCase();
   if (normalized.includes("cars")) {
     return "Finish one passage, identify the miss type, and log the result.";

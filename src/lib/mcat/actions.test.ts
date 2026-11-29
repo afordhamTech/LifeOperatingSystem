@@ -158,7 +158,11 @@ describe("timer", () => {
     now = 25 * 60_000;
     expect(actions.stopTimer()).toEqual({ occurrenceId: null, topicId: "t1", minutes: 15 });
     expect(timer.current).toMatchObject({ isRunning: false });
+    actions.setTimerTopic("t2");
+    expect(timer.current).toMatchObject({ topicId: "t2", elapsedMs: 15 * 60_000 });
     actions.cancelTimer();
+    expect(timer.current).toBeNull();
+    actions.setTimerTopic("t3");
     expect(timer.current).toBeNull();
   });
 });

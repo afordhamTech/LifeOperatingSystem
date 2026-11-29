@@ -56,6 +56,9 @@ describe("plan state (spec §8, §15.1)", () => {
     expect(snap.planState).toMatchObject({ status: "active", dayIndex: 3, weekIndex: 1, daysCompleted: 2, daysBehind: 0, isStale: false, statusLabel: "On track" });
     expect(snap.planState.explanation).toMatch(/^Day 3 of 70 · Week 1 · 2 done · on track/);
     expect(snap.today.command).toMatchObject({ state: "ready", primaryAction: "Start", dayLabel: "Day 3 of 70" });
+    expect(snap.today.command.why).toMatch(/^Day 3 of 70 keeps Phase 0 chronological/);
+    expect(snap.today.command.successCondition.length).toBeGreaterThan(10);
+    expect(snap.today.command.guidance).toMatch(/Do this first/);
   });
 
   test("31 days behind: counts the days, flags the plan stale, lists overdue oldest first", () => {
@@ -64,6 +67,8 @@ describe("plan state (spec §8, §15.1)", () => {
     expect(snap.overdue).toHaveLength(31);
     expect(snap.overdue[0].template_day_index).toBe(1);
     expect(snap.today.command.state).toBe("overdue");
+    expect(snap.today.command.why).toMatch(/planned for 2026-05-01/);
+    expect(snap.today.command.guidance).toMatch(/Catch up/);
   });
 });
 
