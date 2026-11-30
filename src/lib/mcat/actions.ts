@@ -124,6 +124,18 @@ export function createMcatActions(deps: McatActionDeps) {
 
   const cancelTimer = () => timer.set(null);
 
+  /**
+   * Keep the studied minutes but detach the timer from a plan day that is
+   * going away (skipped, or archived by a restart), so they are logged as an
+   * ad-hoc session rather than against that day.
+   */
+  const unlinkTimer = (occurrenceId: string | null) => {
+    const current = timer.get();
+    if (current?.occurrenceId && (occurrenceId === null || current.occurrenceId === occurrenceId)) {
+      timer.set({ ...current, occurrenceId: null });
+    }
+  };
+
   /** Point the running (or paused) timer at a different topic. */
   const setTimerTopic = (topicId: string) => {
     const current = timer.get();
@@ -144,6 +156,7 @@ export function createMcatActions(deps: McatActionDeps) {
 
     async restartPlan(startDate: string): Promise<void> {
       await rpcRestartPlan(buildSeedPayload(startDate));
+      unlinkTimer(null);
     },
 
     async startOccurrence(occurrenceId: string): Promise<void> {
@@ -167,6 +180,7 @@ export function createMcatActions(deps: McatActionDeps) {
       const trimmed = reason.trim();
       if (!trimmed) throw new Error("A reason is required to skip a day.");
       await rpcSkipOccurrence(occurrenceId, trimmed);
+      unlinkTimer(occurrenceId);
     },
 
     async moveOccurrence(occurrenceId: string, newDate: string): Promise<void> {

@@ -185,3 +185,27 @@ describe("edits and deletes", () => {
     expect(repo.upsertMcatTopicProgress).toHaveBeenCalledWith("user-1", expect.objectContaining({ topic_id: topic.id, status: "Reviewed", weakness: topic.weakness }));
   });
 });
+
+describe("timer and plan-day changes (final review)", () => {
+  const timedOn = (occurrenceId: string) => ({
+    topicId: "chemical-processes-buffers", elapsedMs: 600_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId,
+  });
+
+  test("skipping a timed day keeps the minutes but unlinks the timer from the skipped day", async () => {
+    const { actions, timer } = setup({ timer: timedOn(buffersDay.id) });
+    await actions.skipOccurrence(buffersDay.id, "Sick");
+    expect(timer.current).toMatchObject({ occurrenceId: null, elapsedMs: 600_000, topicId: "chemical-processes-buffers" });
+  });
+
+  test("skipping a different day leaves the timer's link alone", async () => {
+    const { actions, timer } = setup({ timer: timedOn(buffersDay.id) });
+    await actions.skipOccurrence(days[0].id, "Sick");
+    expect(timer.current?.occurrenceId).toBe(buffersDay.id);
+  });
+
+  test("restarting the plan unlinks a timer from the old plan's day", async () => {
+    const { actions, timer } = setup({ timer: timedOn(buffersDay.id) });
+    await actions.restartPlan("2026-12-01");
+    expect(timer.current).toMatchObject({ occurrenceId: null, elapsedMs: 600_000 });
+  });
+});

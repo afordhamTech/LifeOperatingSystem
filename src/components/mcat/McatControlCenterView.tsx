@@ -122,8 +122,8 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
     }
   };
 
-  const logPlanDay = (o: McatPlanOccurrence, minutes = o.estimated_minutes) =>
-    setLogRequest({ occurrenceId: o.id, topicId: topicFor(o), minutes, source: "plan", planTitle: o.title });
+  const logPlanDay = (o: McatPlanOccurrence, minutes = o.estimated_minutes, topicId: string | null = null) =>
+    setLogRequest({ occurrenceId: o.id, topicId: topicId ?? topicFor(o), minutes, source: "plan", planTitle: o.title });
 
   const onPrimary = () => {
     if (command.state === "unseeded") return void act("command", mcat.seedPlan);
@@ -136,7 +136,8 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
       return void act("command", async () => {
         const prefill = await mcat.markDone(occurrence.id);
         // A timed day goes straight to logging with the real minutes (spec §15.6).
-        if (prefill) logPlanDay(occurrence, prefill.minutes);
+        // Keep the topic the timer was on; the user may have switched it.
+        if (prefill) logPlanDay(occurrence, prefill.minutes, prefill.topicId);
       });
     }
     if (command.state === "completed_needs_logging") logPlanDay(occurrence);
