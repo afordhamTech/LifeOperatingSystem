@@ -156,6 +156,41 @@ describe("MCAT control center schema migration", () => {
   });
 });
 
+const BACKFILL_MIGRATION = "20261130110000_mcat_backfill_occurrence_links.sql";
+
+describe("MCAT occurrence link backfill", () => {
+  test("fills mcat_occurrence_id from linked_task_id, keeps existing links, and re-applies", async () => {
+    const a = await t.createUser();
+    const legacyDay = await insertOccurrence(a, 1);
+    const heldDay = await insertOccurrence(a, 2);
+    await t.asAdmin();
+    const task = async (title: string, occurrenceId: string | null) =>
+      (
+        await t.db.query<{ id: string }>(
+          "insert into public.universal_tasks (user_id, title, mcat_occurrence_id) values ($1, $2, $3) returning id",
+          [a, title, occurrenceId],
+        )
+      ).rows[0].id;
+    const legacyTask = await task("Linked only from the plan day", null);
+    const holder = await task("Already holds day 2", heldDay);
+    const stale = await task("Stale link to day 2", null);
+    await t.db.query("update public.mcat_plan_occurrences set linked_task_id = $1 where id = $2", [legacyTask, legacyDay]);
+    await t.db.query("update public.mcat_plan_occurrences set linked_task_id = $1 where id = $2", [stale, heldDay]);
+
+    await applyMigration(t.db, BACKFILL_MIGRATION);
+    await applyMigration(t.db, BACKFILL_MIGRATION);
+
+    const { rows } = await t.db.query<{ id: string; mcat_occurrence_id: string | null }>(
+      "select id, mcat_occurrence_id from public.universal_tasks where user_id = $1",
+      [a],
+    );
+    const linkOf = (id: string) => rows.find((r) => r.id === id)?.mcat_occurrence_id;
+    expect(linkOf(legacyTask)).toBe(legacyDay);
+    expect(linkOf(holder)).toBe(heldDay);
+    expect(linkOf(stale)).toBeNull();
+  });
+});
+
 // Mirrors the Supabase performance advisor's unindexed_foreign_keys lint: a
 // foreign key is covered when some valid index starts with its columns.
 // Scoped to MCAT tables (and keys into them) so older Lifeee tables don't

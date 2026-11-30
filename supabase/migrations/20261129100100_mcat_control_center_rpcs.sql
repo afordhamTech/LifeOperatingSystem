@@ -310,7 +310,9 @@ begin
     end if;
   end if;
 
-  -- Reused or adopted task becomes today's linked MCAT task.
+  -- Reused or adopted task becomes today's linked MCAT task. A task trashed
+  -- in the Daily OS comes back too: isTrashedTask() also checks deleted_at,
+  -- so leaving it set would hide the day's only task.
   update public.universal_tasks
     set status = 'today',
         source = 'mcat_active_study',
@@ -318,6 +320,7 @@ begin
         daily_role = coalesce(daily_role, 'Must Do'),
         completed_at = null,
         archived_at = null,
+        deleted_at = null,
         updated_at = v_now
   where id = v_task_id and user_id = v_uid;
 
