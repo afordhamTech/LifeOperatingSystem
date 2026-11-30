@@ -36,7 +36,8 @@ import {
 } from "@/lib/today-decision-loop";
 import { aggregateExecutionStats } from "@/lib/execution-truth";
 import { buildPlanningSnapshot, summarizePlanningSnapshot } from "@/lib/planning-engine";
-import { getMcatDailyNextMove, loadMcatFoundationState } from "@/lib/mcat-foundation";
+import { useMcatData } from "@/hooks/useMcatData";
+import { buildMcatPromptBlock } from "@/lib/mcat/prompt-export";
 import { calcNutritionStatus } from "@/lib/calculations";
 import type { PromptBuilderContext } from "@/lib/prompt-builders";
 
@@ -60,9 +61,22 @@ export function invalidateCanonicalPromptContext() {
   window.dispatchEvent(new Event(LIFEEE_CONTEXT_INVALIDATE_EVENT));
 }
 
+const EMPTY_CONTEXT: PromptBuilderContext = {};
+
 export function useCanonicalPromptContext(): PromptBuilderContext {
   const { hasSupabaseConfig, userId } = useSupabaseSession();
-  const [context, setContext] = useState<PromptBuilderContext>({});
+  // Same query and snapshot as the MCAT page, so the export can't disagree
+  // with it (spec §5.4). Mounted on every route, so no refetch on focus.
+  const mcat = useMcatData({ refetchOnWindowFocus: false });
+  const mcatSummary = useMemo(
+    () => buildMcatPromptBlock({ snapshot: mcat.snapshot, status: mcat.status, failedQueries: mcat.failedQueries }),
+    [mcat.snapshot, mcat.status, mcat.failedQueries],
+  );
+  // Keyed by user so a previous account's context is never shown.
+  const [loaded, setLoaded] = useState<{ userId: string; context: PromptBuilderContext } | null>(
+    null,
+  );
+  const enabled = Boolean(hasSupabaseConfig && userId && supabase);
   const [reloadKey, setReloadKey] = useState(0);
 
   const today = useMemo(() => toDateKey(), []);
@@ -78,12 +92,10 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
   useEffect(() => {
     let active = true;
 
-    if (!hasSupabaseConfig || !userId || !supabase) {
-      setContext({});
-      return;
-    }
+    if (!enabled || !userId || !supabase) return;
 
     const client = supabase;
+    const loadUserId = userId;
 
     const load = async () => {
       const safe = async <T,>(promise: Promise<T>, fallback: T): Promise<T> => {
@@ -147,8 +159,6 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
           sleepRow?.wake_energy ??
           5,
       );
-      const sleepReadiness = Number(sleepRow?.sleep_readiness ?? 0);
-      const academicRisk = Math.min(10, academicTasks.length);
 
       // ── Tasks ───────────────────────────────────────────────────────────
       const smartViews = buildTaskSmartViews(tasks, { today, currentEnergy });
@@ -219,15 +229,7 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
           ? `Canonical Academic tasks: ${academicTaskRows.map((task) => `${task.task_code} ${task.title}`).join("; ")}`
           : undefined;
 
-      // ── MCAT ────────────────────────────────────────────────────────────
-      let mcatSummary: string | undefined;
-      try {
-        const mcatState = loadMcatFoundationState();
-        const move = getMcatDailyNextMove(mcatState, { academicRisk, sleepReadiness });
-        mcatSummary = `${move.title} — ${move.detail} (topic: ${move.topic})`;
-      } catch {
-        mcatSummary = undefined;
-      }
+      // MCAT comes from the shared control-center snapshot below (spec §5.4).
 
       // ── Workout ─────────────────────────────────────────────────────────
       const workoutSummary = workoutRow
@@ -333,7 +335,6 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
         planningSummary,
         sleepSummary,
         academicsSummary,
-        mcatSummary,
         workoutSummary,
         nutritionSummary,
         weeklyReviewSummary,
@@ -346,7 +347,7 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
         depthLearningSummary,
       };
 
-      setContext(next);
+      setLoaded({ userId: loadUserId, context: next });
     };
 
     void load();
@@ -354,7 +355,8 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
     return () => {
       active = false;
     };
-  }, [hasSupabaseConfig, today, userId, weekStart, reloadKey]);
+  }, [enabled, today, userId, weekStart, reloadKey]);
 
-  return context;
+  const base = enabled && loaded && loaded.userId === userId ? loaded.context : EMPTY_CONTEXT;
+  return useMemo(() => (mcatSummary === undefined ? base : { ...base, mcatSummary }), [base, mcatSummary]);
 }

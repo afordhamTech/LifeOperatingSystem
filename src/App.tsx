@@ -22,6 +22,8 @@ const WeeklyReviewPage = lazy(() => import("@/pages/WeeklyReviewPage"));
 const ArchivePage = lazy(() => import("@/pages/ArchivePage"));
 const TaskCommandPage = lazy(() => import("@/pages/TaskCommandPage"));
 const CalendarPage = lazy(() => import("@/pages/CalendarPage"));
+// Dev-only sample-data preview of the MCAT control center; compiled out of production builds.
+const McatPreviewPage = import.meta.env.DEV ? lazy(() => import("@/pages/McatPreviewPage")) : null;
 
 function RouteFallback() {
   return (
@@ -47,6 +49,9 @@ export default function App() {
       <Route path="/sleep" element={<LayoutWrapper><SleepPage /></LayoutWrapper>} />
       <Route path="/academics" element={<LayoutWrapper><AcademicsPage /></LayoutWrapper>} />
       <Route path="/mcat" element={<LayoutWrapper><McatFoundationPage /></LayoutWrapper>} />
+      {McatPreviewPage ? (
+        <Route path="/mcat/preview" element={<LayoutWrapper><McatPreviewPage /></LayoutWrapper>} />
+      ) : null}
       <Route path="/workout" element={<LayoutWrapper><WorkoutPage /></LayoutWrapper>} />
       <Route path="/nutrition" element={<LayoutWrapper><NutritionPage /></LayoutWrapper>} />
       <Route path="/health" element={<LayoutWrapper><HealthPage /></LayoutWrapper>} />

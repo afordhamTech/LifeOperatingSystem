@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import StatusRing, { getStatusColor } from "@/components/StatusRing";
+import StatusRing from "@/components/StatusRing";
+import { getStatusColor } from "@/lib/status-colors";
 import ChatGPTPrompt from "@/components/ChatGPTPrompt";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { calcInjuryRisk } from "@/lib/calculations";

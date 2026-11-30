@@ -76,11 +76,14 @@ export type McatSession = {
   minutes: number;
   questionsAttempted: number;
   questionsCorrect: number;
-  confidenceBefore: number;
-  confidenceAfter: number;
+  // null = not recorded; 0 is not a valid 1–10 confidence.
+  confidenceBefore: number | null;
+  confidenceAfter: number | null;
   mistakeTypes: AnyMcatErrorType[];
   notes: string;
   flashcardsMade: number;
+  // The plan day this session logs (spec §4.1); null for ad-hoc sessions.
+  occurrenceId?: string | null;
 };
 
 export type McatErrorLog = {
@@ -90,6 +93,8 @@ export type McatErrorLog = {
   type: AnyMcatErrorType;
   note: string;
   resolved: boolean;
+  // Insert time; the final tie-breaker for recentErrors (spec §14.6).
+  createdAt?: string | null;
 };
 
 export type CarsEntry = {
@@ -139,8 +144,6 @@ export type McatSummary = {
   carsRisk: number;
 };
 
-const STORAGE_KEY = "lifeee:mcat-foundation-os:v1";
-const ACTIVE_SESSION_KEY = "lifeee:mcat-active-session:v1";
 
 export type ActiveMcatSession = {
   topicId: string;
@@ -148,6 +151,8 @@ export type ActiveMcatSession = {
   isRunning: boolean;
   lastResumedAt: number | null;
   startedAt: number;
+  /** The plan day this timer was started for, if any (spec §15.6). */
+  occurrenceId?: string | null;
 };
 
 export function normalizeActiveMcatSession(value: unknown): ActiveMcatSession | null {
@@ -167,27 +172,8 @@ export function normalizeActiveMcatSession(value: unknown): ActiveMcatSession | 
     isRunning: session.isRunning,
     lastResumedAt: typeof session.lastResumedAt === "number" ? session.lastResumedAt : null,
     startedAt: typeof session.startedAt === "number" ? session.startedAt : Date.now(),
+    occurrenceId: typeof session.occurrenceId === "string" ? session.occurrenceId : null,
   };
-}
-
-export function loadActiveSession(): ActiveMcatSession | null {
-  if (typeof window === "undefined") return null;
-  const raw = window.localStorage.getItem(ACTIVE_SESSION_KEY);
-  if (!raw) return null;
-  try {
-    return normalizeActiveMcatSession(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-}
-
-export function saveActiveSession(session: ActiveMcatSession | null) {
-  if (typeof window === "undefined") return;
-  if (!session) {
-    window.localStorage.removeItem(ACTIVE_SESSION_KEY);
-    return;
-  }
-  window.localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
 }
 
 export function activeSessionElapsedMs(session: ActiveMcatSession, now = Date.now()) {
@@ -636,27 +622,6 @@ export function getFoundationProgress(state: McatFoundationState) {
   const total = state.topics.length;
   const complete = state.topics.filter((topic) => topic.status !== "Not learned yet").length;
   return total === 0 ? 0 : Math.round((complete / total) * 100);
-}
-
-export function loadMcatFoundationState(): McatFoundationState {
-  if (typeof window === "undefined") return createDefaultMcatFoundationState();
-
-  const raw = window.localStorage.getItem(STORAGE_KEY);
-  if (!raw) return createDefaultMcatFoundationState();
-
-  try {
-    return normalizeMcatFoundationState(JSON.parse(raw));
-  } catch {
-    return createDefaultMcatFoundationState();
-  }
-}
-
-export function saveMcatFoundationState(state: McatFoundationState) {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({ ...state, updatedAt: new Date().toISOString() }),
-  );
 }
 
 export function calculateMcatStudyPriority(input: {
