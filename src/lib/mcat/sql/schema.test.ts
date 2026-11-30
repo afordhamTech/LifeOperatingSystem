@@ -155,3 +155,34 @@ describe("MCAT control center schema migration", () => {
     expect(rows[0].column_default).toContain("Foundation Builder");
   });
 });
+
+// Mirrors the Supabase performance advisor's unindexed_foreign_keys lint: a
+// foreign key is covered when some valid index starts with its columns.
+// Scoped to MCAT tables (and keys into them) so older Lifeee tables don't
+// fail this suite.
+describe("MCAT foreign key indexes", () => {
+  test("every foreign key on or into an MCAT table has a covering index", async () => {
+    await t.asAdmin();
+    const { rows } = await t.db.query<{ fkey: string }>(
+      `with fks as (
+         select ct.conname, cl.relname as table_name, ct.conrelid, ct.conkey
+         from pg_constraint ct
+         join pg_class cl on cl.oid = ct.conrelid
+         join pg_class ref on ref.oid = ct.confrelid
+         where ct.contype = 'f'
+           and cl.relnamespace = 'public'::regnamespace
+           and (cl.relname like 'mcat\\_%' or ref.relname like 'mcat\\_%')
+       )
+       select fks.table_name || '.' || fks.conname as fkey
+       from fks
+       where not exists (
+         select 1 from pg_index i
+         where i.indrelid = fks.conrelid
+           and i.indisvalid
+           and (string_to_array(i.indkey::text, ' ')::smallint[])[1:array_length(fks.conkey, 1)] = fks.conkey
+       )
+       order by 1`,
+    );
+    expect(rows.map((r) => r.fkey)).toEqual([]);
+  });
+});

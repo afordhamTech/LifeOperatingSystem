@@ -13,7 +13,7 @@ The code is built and tested, but nothing has been applied to the live database.
 3. If you end up on a **new** project, update `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.local` and in the Cloudflare build settings. Then check `select count(*) from public.mcat_foundation_states` and the plan tables to see what data survived.
 4. Confirm the MCP connection works: `execute_sql` → `select 1`.
 
-## 2. Apply the two migrations
+## 2. Apply the three migrations
 
 Apply with the Supabase MCP `apply_migration`, in this order:
 
@@ -21,11 +21,12 @@ Apply with the Supabase MCP `apply_migration`, in this order:
 |------|--------|
 | `supabase/migrations/20261129100000_mcat_control_center_schema.sql` | `mcat_control_center_schema` |
 | `supabase/migrations/20261129100100_mcat_control_center_rpcs.sql` | `mcat_control_center_rpcs` |
+| `supabase/migrations/20261130100000_mcat_cover_foreign_keys.sql` | `mcat_cover_foreign_keys` |
 
-Both are idempotent, so re-running them is safe. Then:
+All three are idempotent, so re-running them is safe. Then:
 
-- `list_migrations` — note the version Supabase recorded for each, and rename the two local files to match, so the folder stops drifting from the deployed history (spec §13).
-- `get_advisors` (`security`, then `performance`) — expect no new findings on `mcat_*` objects. Every RPC sets `search_path = ''` and is executable only by `authenticated` and `service_role`.
+- `list_migrations` — note the version Supabase recorded for each, and rename the three local files to match, so the folder stops drifting from the deployed history (spec §13).
+- `get_advisors` (`security`, then `performance`) — expect no new findings on `mcat_*` objects. Every RPC sets `search_path = ''` and is executable only by `authenticated` and `service_role`. The third migration indexes the three MCAT plan-day foreign keys (`universal_tasks.mcat_occurrence_id`, `mcat_plan_occurrences.linked_task_id`, `mcat_plan_occurrences.plan_instance_id`) that the performance advisor's `unindexed_foreign_keys` lint would otherwise flag. Brand-new indexes show up as `unused_index` until the page gets traffic; that is expected.
 
 Known pre-existing issue: the repo's migration files cannot be replayed in filename order (`20260516040000_lifeee_grants_and_idempotency.sql` grants on a table created by `20260517000000_life_routines.sql`). The live database is unaffected. The test harness works around it (`src/lib/mcat/sql/test-db.ts`); fix it if you ever rebuild a database from the folder.
 
