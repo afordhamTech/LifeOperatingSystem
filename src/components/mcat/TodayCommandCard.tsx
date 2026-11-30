@@ -56,7 +56,11 @@ export function TodayCommandCard({
             </div>
           ) : null}
           <h2 className="mt-2 text-xl font-semibold text-foreground">
-            {isPlanDay ? `Do this now: ${command.label}` : command.label}
+            {!isPlanDay
+              ? command.label
+              : command.state === "completed_needs_logging"
+                ? `Just finished: ${command.label}`
+                : `Do this now: ${command.label}`}
           </h2>
           {command.description && !isPlanDay ? (
             <p className="mt-1 text-sm text-muted-foreground">{command.description}</p>

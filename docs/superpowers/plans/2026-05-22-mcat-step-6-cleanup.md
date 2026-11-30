@@ -1,3 +1,5 @@
+> **Still applies (2026-11-29):** run after the rollout in `docs/superpowers/runbooks/mcat-control-center-rollout.md`. The legacy MCAT helpers it removes are now unused by the rebuilt page.
+
 # MCAT Step 6 — Cleanup Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
