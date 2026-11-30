@@ -1,0 +1,38 @@
+// The one-line MCAT suggestion on the Daily OS dashboard. It keeps the legacy
+// cross-domain rules (heavy academic load or poor sleep override the plan)
+// and otherwise mirrors the MCAT page's Today command, so both pages agree.
+import { createDefaultMcatFoundationState, getMcatDailyNextMove, type McatFoundationState } from "@/lib/mcat/foundation";
+import type { McatControlCenterSnapshot } from "@/lib/mcat/types";
+
+export type McatDashboardMove = { title: string; detail: string; topic: string };
+
+export function getMcatDashboardMove(
+  snapshot: McatControlCenterSnapshot | null,
+  context: { academicRisk: number; sleepReadiness: number },
+): McatDashboardMove {
+  if (!snapshot) return getMcatDailyNextMove(createDefaultMcatFoundationState(), context);
+
+  const state: McatFoundationState = {
+    stage: "Foundation Builder",
+    topics: snapshot.topics,
+    sessions: snapshot.sessions,
+    errors: snapshot.errors,
+    carsEntries: snapshot.carsEntries,
+    updatedAt: snapshot.asOfDate,
+  };
+  const gated = getMcatDailyNextMove(state, context);
+  const lowSleep = context.sleepReadiness > 0 && context.sleepReadiness < 5;
+  if (context.academicRisk >= 8 || lowSleep) return gated;
+
+  const command = snapshot.today.command;
+  const plan = snapshot.planState;
+  const minutes = command.estimatedMinutes ? ` (${command.estimatedMinutes} min)` : "";
+  return {
+    title: command.dayLabel ? `${command.primaryAction}: ${command.label}` : command.label,
+    detail:
+      plan.status === "active" && plan.isStale
+        ? `You're ${plan.daysBehind} days behind. Open MCAT to restart the plan or catch up. ${command.guidance}`
+        : `${command.guidance}${minutes}`,
+    topic: command.topic ?? snapshot.weakTopics[0]?.title ?? gated.topic,
+  };
+}
