@@ -45,7 +45,8 @@ import type {
 import { calcNutritionStatus } from "@/lib/calculations";
 import { calculateWeeklyLifeScore } from "@/lib/life-scoring";
 import { toDateKey } from "@/lib/date-helpers";
-import { getMcatDailyNextMove, loadMcatFoundationState } from "@/lib/mcat/foundation";
+import { useMcatData } from "@/hooks/useMcatData";
+import { getMcatDashboardMove } from "@/lib/mcat/dashboard-move";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { Link } from "react-router";
 import {
@@ -609,13 +610,12 @@ export default function Dashboard() {
     setTimeout(() => setCalendarPromptCopied(false), 2000);
   };
 
+  // The MCAT line mirrors the MCAT page's snapshot (sleep and academic load
+  // can still override it), instead of the retired localStorage blob.
+  const mcatData = useMcatData({ refetchOnWindowFocus: false });
   const mcatNextMove = useMemo(
-    () =>
-      getMcatDailyNextMove(loadMcatFoundationState(), {
-        academicRisk: academicScore,
-        sleepReadiness: sleepScore,
-      }),
-    [academicScore, sleepScore],
+    () => getMcatDashboardMove(mcatData.snapshot, { academicRisk: academicScore, sleepReadiness: sleepScore }),
+    [mcatData.snapshot, academicScore, sleepScore],
   );
 
   const handleTaskCreated = (created: Task) => {
