@@ -16,6 +16,8 @@ export type McatLogRequest = {
   planTitle?: string | null;
   /** The minutes came from the day's timer rather than the plan estimate. */
   minutesFromTimer?: boolean;
+  /** The timer the minutes came from (its startedAt): logging clears that timer only. */
+  timerStartedAt?: number | null;
   /** A plan-day session counts toward the day it was finished. */
   studyDate?: string;
   today?: string;
@@ -100,6 +102,7 @@ function LogSessionForm({
         notes: notes.trim(),
         flashcardsMade: flashcards,
         fromTimer: request.source === "timer",
+        timerStartedAt: request.timerStartedAt ?? null,
       });
       onClose();
     } catch {

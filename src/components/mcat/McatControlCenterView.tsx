@@ -138,6 +138,7 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
       topicId: timed?.topicId ?? topicFor(o),
       minutes: timed?.minutes ?? o.estimated_minutes,
       minutesFromTimer: Boolean(timed),
+      timerStartedAt: timed?.timerStartedAt ?? null,
       source: "plan",
       planTitle: o.title,
       studyDate: planDayStudyDate(o, snapshot.asOfDate),
@@ -171,6 +172,7 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
       occurrenceId: prefill.occurrenceId,
       topicId: prefill.topicId,
       minutes: prefill.minutes,
+      timerStartedAt: prefill.timerStartedAt,
       source: "timer",
       planTitle: planDay?.title ?? null,
     });

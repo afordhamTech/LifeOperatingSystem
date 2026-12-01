@@ -5,6 +5,16 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const rpcCalls: { fn: string; args: Record<string, unknown> }[] = [];
 let rpcError: { message: string } | null = null;
 
+// Table statements, recorded call by call ("from", then the builder's methods).
+const tableCalls: unknown[][] = [];
+let tableResult: { data: unknown[] | null; error: { message: string } | null } = { data: [], error: null };
+const tableQuery = {
+  update: (...args: unknown[]) => (tableCalls.push(["update", ...args]), tableQuery),
+  eq: (...args: unknown[]) => (tableCalls.push(["eq", ...args]), tableQuery),
+  is: (...args: unknown[]) => (tableCalls.push(["is", ...args]), tableQuery),
+  select: async (...args: unknown[]) => (tableCalls.push(["select", ...args]), tableResult),
+};
+
 vi.mock("@/lib/supabase-client", () => ({
   hasSupabaseConfig: true,
   supabase: {
@@ -12,6 +22,7 @@ vi.mock("@/lib/supabase-client", () => ({
       rpcCalls.push({ fn, args });
       return { data: { ok: true }, error: rpcError };
     }),
+    from: (table: string) => (tableCalls.push(["from", table]), tableQuery),
   },
 }));
 
@@ -49,6 +60,8 @@ const seedPayload = {
 beforeEach(() => {
   rpcCalls.length = 0;
   rpcError = null;
+  tableCalls.length = 0;
+  tableResult = { data: [], error: null };
 });
 
 describe("RPC wrappers match the SQL signatures", () => {
@@ -130,5 +143,48 @@ describe("row mappers", () => {
       linked_task_id: "task-1", generated_from: {}, logging_dismissed_at: "2026-06-04T09:00:00Z",
     });
     expect(occurrence).toMatchObject({ id: "o1", status: "completed", linked_task_id: "task-1", logging_dismissed_at: "2026-06-04T09:00:00Z" });
+  });
+});
+
+describe("the automatic pause at a day's finish (fourth review)", () => {
+  const running = {
+    topicId: "t", elapsedMs: 600_000, isRunning: true, lastResumedAt: 1_765_000_000_000, startedAt: 1_764_990_000_000,
+    pausedAt: null, occurrenceId: "occ-1", detachedFrom: null,
+  };
+  const paused = { ...running, elapsedMs: 1_800_000, isRunning: false, lastResumedAt: null, pausedAt: 1_765_000_100_000 };
+
+  test("updates the saved timer only while it is still this running stretch", async () => {
+    tableResult = { data: [{ user_id: "u" }], error: null };
+    await expect(repo.saveMcatActiveSessionIfStillRunning("u", running, paused)).resolves.toBe(true);
+    expect(tableCalls).toEqual([
+      ["from", "mcat_foundation_states"],
+      ["update", { active_session: paused }],
+      ["eq", "user_id", "u"],
+      ["eq", "active_session->>isRunning", "true"],
+      ["eq", "active_session->>startedAt", "1764990000000"],
+      ["eq", "active_session->>lastResumedAt", "1765000000000"],
+      ["eq", "active_session->>topicId", "t"],
+      ["eq", "active_session->>occurrenceId", "occ-1"],
+      ["select", "user_id"],
+    ]);
+  });
+
+  test("a saved timer changed on another device matches no row, so nothing is overwritten", async () => {
+    await expect(repo.saveMcatActiveSessionIfStillRunning("u", running, paused)).resolves.toBe(false);
+  });
+
+  test("a timer on no day must be on no day in Supabase too", async () => {
+    await repo.saveMcatActiveSessionIfStillRunning("u", { ...running, occurrenceId: null }, paused);
+    expect(tableCalls).toContainEqual(["is", "active_session->>occurrenceId", null]);
+  });
+
+  test("a timer that isn't running is never the one to replace", async () => {
+    await expect(repo.saveMcatActiveSessionIfStillRunning("u", paused, paused)).resolves.toBe(false);
+    expect(tableCalls).toEqual([]);
+  });
+
+  test("an error is thrown, never swallowed", async () => {
+    tableResult = { data: null, error: { message: "offline" } };
+    await expect(repo.saveMcatActiveSessionIfStillRunning("u", running, paused)).rejects.toThrow("offline");
   });
 });

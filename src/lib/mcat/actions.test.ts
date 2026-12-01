@@ -42,6 +42,8 @@ function setup(
     occurrences?: typeof days;
     sessions?: McatSession[];
     topics?: McatTopic[];
+    /** The newest plan days in the cache, if newer than the snapshot. */
+    latestPlan?: { occurrences: typeof days; sessions: McatSession[] };
   } = {},
 ) {
   const snapshot = getMcatControlCenterSnapshot({
@@ -56,6 +58,7 @@ function setup(
     planInstance: options.planInstance ?? null,
     timer: { get: () => timer.current, set: (next) => { timer.current = next; } },
     now: () => options.now ?? 1_000_000,
+    latestPlan: options.latestPlan ? () => options.latestPlan! : undefined,
   });
   return { actions, timer };
 }
@@ -80,7 +83,7 @@ describe("plan actions", () => {
   test("starting a day replaces a timer on another day, which the start moves back to available", async () => {
     const running = { topicId: "x", elapsedMs: 0, isRunning: true, lastResumedAt: TODAY_7PM, startedAt: TODAY_7PM, occurrenceId: days[0].id };
     const { actions, timer } = setup({ timer: running, now: TODAY_7PM + 30 * 60_000 });
-    expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 30, finishedDayId: null });
+    expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 30, finishedDayId: null, loggedDayId: null });
     expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, elapsedMs: 0, isRunning: true, topicId: "chemical-processes-buffers" });
   });
 
@@ -92,7 +95,7 @@ describe("plan actions", () => {
     expect(repo.rpcMarkDone).toHaveBeenCalledWith(buffersDay.id, null);
     // Kept, so "log later" doesn't lose the minutes; logging the day clears it.
     expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, isRunning: false, lastResumedAt: null, elapsedMs: 47 * 60_000 });
-    expect(prefill).toEqual({ occurrenceId: buffersDay.id, topicId: "chemical-processes-buffers", minutes: 47 });
+    expect(prefill).toEqual({ occurrenceId: buffersDay.id, topicId: "chemical-processes-buffers", minutes: 47, timerStartedAt: started });
   });
 
   test("marking an untimed day done returns no prefill (log later)", async () => {
@@ -141,6 +144,41 @@ describe("logging actions", () => {
     expect(timer.current).toBeNull();
   });
 
+  describe("a log dialog left open while a newer timer arrives (fifth review)", () => {
+    // Stop & log on the laptop opened the dialog for timer S. Before it was
+    // submitted, the phone replaced S with a timer of its own, and this page
+    // took that one when it came back into view.
+    const fromS = (occurrenceId: string | null, extra: Record<string, unknown> = {}) => ({
+      topicId: topics[0].id, occurrenceId, minutes: 60, questionsAttempted: 0, questionsCorrect: 0,
+      confidenceBefore: null, confidenceAfter: null, mistakeTypes: [], notes: "", flashcardsMade: 0, ...extra,
+    });
+    const phoneTimer = { topicId: "t", elapsedMs: 0, isRunning: true, lastResumedAt: 5_000, startedAt: 5_000, occurrenceId: buffersDay.id };
+
+    test("logging S leaves the phone's newer timer running", async () => {
+      const { actions, timer } = setup({ timer: phoneTimer });
+      await actions.logSession(fromS(null, { fromTimer: true, timerStartedAt: 1_000 }));
+      expect(timer.current).toEqual(phoneTimer);
+    });
+
+    test("so does logging S's plan day, when the newer timer is on that same day", async () => {
+      const { actions, timer } = setup({ timer: phoneTimer });
+      await actions.logSession(fromS(buffersDay.id, { timerStartedAt: 1_000 }));
+      expect(timer.current).toEqual(phoneTimer);
+    });
+
+    test("the timer the log came from is still cleared, however it changed since", async () => {
+      const { actions, timer } = setup({ timer: { ...phoneTimer, isRunning: false, lastResumedAt: null, elapsedMs: 60 * 60_000 } });
+      await actions.logSession(fromS(null, { fromTimer: true, timerStartedAt: 5_000 }));
+      expect(timer.current).toBeNull();
+    });
+
+    test("a plan day logged without a timer still clears a timer kept on that day", async () => {
+      const { actions, timer } = setup({ timer: phoneTimer });
+      await actions.logSession(fromS(buffersDay.id));
+      expect(timer.current).toBeNull();
+    });
+  });
+
   test("adding an error bumps the topic in the same call", async () => {
     const { actions } = setup();
     const topic = topics[0];
@@ -177,7 +215,7 @@ describe("timer", () => {
     now = 20 * 60_000;
     actions.resumeTimer();
     now = 25 * 60_000;
-    expect(actions.stopTimer()).toEqual({ occurrenceId: null, topicId: "t1", minutes: 15 });
+    expect(actions.stopTimer()).toEqual({ occurrenceId: null, topicId: "t1", minutes: 15, timerStartedAt: 0 });
     expect(timer.current).toMatchObject({ isRunning: false });
     actions.setTimerTopic("t2");
     expect(timer.current).toMatchObject({ topicId: "t2", elapsedMs: 15 * 60_000 });
@@ -242,7 +280,7 @@ describe("pre-promotion review fixes", () => {
   test("Mark done takes a Study now session from today (Study now, then Mark done)", async () => {
     const running = { topicId: "t", elapsedMs: 0, isRunning: true, lastResumedAt: TODAY_7PM, startedAt: TODAY_7PM, occurrenceId: null };
     const { actions, timer } = setup({ timer: running, occurrences: inProgress(buffersDay.id), now: TODAY_7PM + 50 * 60_000 });
-    expect(await actions.markDone(buffersDay.id)).toEqual({ occurrenceId: buffersDay.id, topicId: "t", minutes: 50 });
+    expect(await actions.markDone(buffersDay.id)).toEqual({ occurrenceId: buffersDay.id, topicId: "t", minutes: 50, timerStartedAt: TODAY_7PM });
     expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, isRunning: false });
   });
 
@@ -257,16 +295,29 @@ describe("pre-promotion review fixes", () => {
     const kept = { topicId: "t", elapsedMs: 23 * 60_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: days[0].id };
     const occurrences = withDay(days[0].id, { status: "completed", completed_at: finishedAt(2026, 6, 14, 20) });
     const { actions, timer } = setup({ timer: kept, occurrences });
-    expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 23, finishedDayId: days[0].id });
+    expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 23, finishedDayId: days[0].id, loggedDayId: null });
     expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, elapsedMs: 0, isRunning: true, topicId: "chemical-processes-buffers" });
   });
 
-  test("a finished day's timer that day already has a log for gives way without pointing at that day", async () => {
+  test("Start judges a timer this page took from the phone while its RPC was out against the newest plan (fifth review)", async () => {
+    // The laptop's plan is from before the phone started days[0]; the read of
+    // the saved timer brought in the phone's timer, kept for "log later", and
+    // reloaded the plan days, before Start's RPC answered.
+    const phones = { topicId: "t", elapsedMs: 40 * 60_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: days[0].id };
+    const latestPlan = { occurrences: withDay(days[0].id, { status: "completed", completed_at: finishedAt(2026, 6, 15, 9) }), sessions: [] };
+    const { actions } = setup({ timer: phones, latestPlan });
+    expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 40, finishedDayId: days[0].id, loggedDayId: null });
+    // Judged against the click's own plan, it read as a timer on no finished day.
+    const { actions: old } = setup({ timer: phones });
+    expect(await old.startOccurrence(buffersDay.id)).toEqual({ minutes: 40, finishedDayId: null, loggedDayId: null });
+  });
+
+  test("a finished day's timer that day already has a log for gives way, reported as already logged rather than to log", async () => {
     const kept = { topicId: "t", elapsedMs: 23 * 60_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: days[0].id };
     const occurrences = withDay(days[0].id, { status: "completed", completed_at: finishedAt(2026, 6, 14, 20) });
     const sessions = [{ id: "s1", occurrenceId: days[0].id, date: "2026-06-14", topicId: "t", minutes: 23 } as McatSession];
     const { actions, timer } = setup({ timer: kept, occurrences, sessions });
-    expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 23, finishedDayId: null });
+    expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 23, finishedDayId: null, loggedDayId: days[0].id });
     expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, elapsedMs: 0 });
   });
 
@@ -289,7 +340,7 @@ describe("pre-promotion review fixes", () => {
     const kept = { topicId: "t", elapsedMs: 600_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: buffersDay.id };
     const sessions = [{ id: "s1", occurrenceId: buffersDay.id, date: "2026-06-15", topicId: "t", minutes: 10 } as McatSession];
     const { actions, timer } = setup({ timer: kept, sessions });
-    expect(actions.stopTimer()).toEqual({ occurrenceId: null, topicId: "t", minutes: 10 });
+    expect(actions.stopTimer()).toEqual({ occurrenceId: null, topicId: "t", minutes: 10, timerStartedAt: 1 });
     expect(timer.current?.occurrenceId).toBeNull();
   });
 
@@ -343,13 +394,13 @@ describe("second review fixes", () => {
 
     test("Log results (stop) counts up to the finish, not the idle time after it", () => {
       const { actions, timer } = setup({ timer: runningOn(buffersDay.id, at(19)), occurrences, now: at(22, 40) });
-      expect(actions.stopTimer()).toEqual({ occurrenceId: buffersDay.id, topicId: "chemical-processes-buffers", minutes: 40 });
+      expect(actions.stopTimer()).toEqual({ occurrenceId: buffersDay.id, topicId: "chemical-processes-buffers", minutes: 40, timerStartedAt: at(19) });
       expect(timer.current).toMatchObject({ isRunning: false, elapsedMs: 40 * 60_000 });
     });
 
     test("the next morning's Start reports the same 40 minutes for that day", async () => {
       const { actions } = setup({ timer: runningOn(buffersDay.id, at(19)), occurrences, now: at(7, 30, 16) });
-      expect(await actions.startOccurrence(days[0].id)).toEqual({ minutes: 40, finishedDayId: buffersDay.id });
+      expect(await actions.startOccurrence(days[0].id)).toEqual({ minutes: 40, finishedDayId: buffersDay.id, loggedDayId: null });
     });
 
     test("pausing it banks the minutes up to the finish", () => {
@@ -368,7 +419,7 @@ describe("second review fixes", () => {
       expect(leftover).toMatchObject({ occurrenceId: null, detachedFrom: buffersDay.id, isRunning: false, elapsedMs: 47 * 60_000 });
 
       const next = setup({ timer: leftover, now: at(9, 0, 16) });
-      expect(await next.actions.startOccurrence(days[0].id)).toEqual({ minutes: 47, finishedDayId: null });
+      expect(await next.actions.startOccurrence(days[0].id)).toEqual({ minutes: 47, finishedDayId: null, loggedDayId: null });
       expect(next.timer.current).toMatchObject({ occurrenceId: days[0].id, elapsedMs: 0, isRunning: true, detachedFrom: null });
     });
 
@@ -411,7 +462,7 @@ describe("second review fixes", () => {
     test("a Study now session from an earlier day is replaced, not counted toward today's day", async () => {
       const lastNight = runningOn(null, at(23, 0, 14));
       const { actions, timer } = setup({ timer: lastNight, now: at(8) });
-      expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 540, finishedDayId: null });
+      expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 540, finishedDayId: null, loggedDayId: null });
       expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, elapsedMs: 0, startedAt: at(8) });
     });
 
@@ -471,7 +522,7 @@ describe("second review fixes", () => {
       const kept = { ...runningOn(buffersDay.id, at(18)), isRunning: false, lastResumedAt: null, elapsedMs: 47 * 60_000 };
       const occurrences = finishedInDailyOs(buffersDay.id, at(18, 47));
       const { actions, timer } = setup({ timer: kept, occurrences, now: at(19) });
-      expect(actions.startTopicSession("cars-practice-cars-main-idea")).toEqual({ minutes: 47, finishedDayId: buffersDay.id });
+      expect(actions.startTopicSession("cars-practice-cars-main-idea")).toEqual({ minutes: 47, finishedDayId: buffersDay.id, loggedDayId: null });
       expect(timer.current).toMatchObject({ topicId: "cars-practice-cars-main-idea", occurrenceId: null, elapsedMs: 0, isRunning: true });
     });
 
@@ -482,3 +533,33 @@ describe("second review fixes", () => {
     });
   });
 });
+
+describe("third review fixes: every pause records when it happened", () => {
+  const at = (hour: number, minute = 0, day = 15) => new Date(2026, 5, day, hour, minute).getTime();
+  const runningOn = (occurrenceId: string | null, since: number): ActiveMcatSession => ({
+    topicId: "chemical-processes-buffers", elapsedMs: 0, isRunning: true, lastResumedAt: since, startedAt: since, occurrenceId,
+  });
+
+  test("Pause, Stop & log, Mark done and Skip each record the pause time; Start begins with none", async () => {
+    const paused = setup({ timer: runningOn(null, at(19)), now: at(19, 30) });
+    paused.actions.pauseTimer();
+    expect(paused.timer.current).toMatchObject({ isRunning: false, pausedAt: at(19, 30) });
+
+    const stopped = setup({ timer: runningOn(null, at(19)), now: at(19, 45) });
+    stopped.actions.stopTimer();
+    expect(stopped.timer.current).toMatchObject({ isRunning: false, pausedAt: at(19, 45) });
+
+    const done = setup({ timer: runningOn(buffersDay.id, at(19)), occurrences: inProgress(buffersDay.id), now: at(20) });
+    await done.actions.markDone(buffersDay.id);
+    expect(done.timer.current).toMatchObject({ occurrenceId: buffersDay.id, isRunning: false, pausedAt: at(20) });
+
+    const skipped = setup({ timer: runningOn(buffersDay.id, at(19)), now: at(19, 50) });
+    await skipped.actions.skipOccurrence(buffersDay.id, "sick");
+    expect(skipped.timer.current).toMatchObject({ detachedFrom: buffersDay.id, isRunning: false, pausedAt: at(19, 50) });
+
+    const started = setup({ now: at(21) });
+    await started.actions.startOccurrence(buffersDay.id);
+    expect(started.timer.current).toMatchObject({ isRunning: true, pausedAt: null });
+  });
+});
+

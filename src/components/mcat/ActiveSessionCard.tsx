@@ -54,8 +54,10 @@ export function ActiveSessionCard(props: Props) {
  * A timer kept on a finished day (Mark done, then "log later", or a day
  * finished in the Daily OS). Its minutes are final, so it offers only Log
  * results and Discard: resuming it or changing its topic would fold new study
- * into that day's log. If the day was logged meanwhile (another device), its
- * minutes can still be logged as a separate session.
+ * into that day's log. If the day was logged meanwhile (on another device, or
+ * from Needs logging on a page that didn't have this timer), that log most
+ * likely counts these minutes already, so Discard comes first. Log separately
+ * is there for study the log left out.
  */
 function FinishedDayTimerCard({
   activeSession,
@@ -92,35 +94,48 @@ function FinishedDayTimerCard({
             {topic ? `${topic.title} · ` : ""}
             {finishedDay.canLog
               ? "Your timer's minutes are kept for this day's log."
-              : "This day already has a log. Log these minutes as a separate session, or discard them."}
+              : "This day already has a log, which most likely counts these minutes. Discard the timer, or log its minutes separately only if they were extra study."}
           </div>
         </div>
         <div className="flex flex-col items-end gap-2">
           <div className="font-mono-data text-3xl font-semibold tabular-nums text-foreground" aria-live="off">
             {formatHms(elapsed)}
           </div>
-          <div className="flex items-center gap-2">
-            {finishedDay.canLog && onLog ? (
-              <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={onLog}>
-                <ClipboardCheck size={13} className="mr-1" />
-                Log results
+          {finishedDay.canLog ? (
+            <div className="flex items-center gap-2">
+              {onLog ? (
+                <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={onLog}>
+                  <ClipboardCheck size={13} className="mr-1" />
+                  Log results
+                </button>
+              ) : (
+                <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={onLogAdHoc}>
+                  <Square size={13} className="mr-1" />
+                  Log session
+                </button>
+              )}
+              <button
+                type="button"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-rose-600"
+                onClick={onCancel}
+                aria-label="Discard this timer"
+                title="Discard without logging"
+              >
+                <X size={14} />
               </button>
-            ) : (
-              <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={onLogAdHoc}>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={onLogAdHoc}>
                 <Square size={13} className="mr-1" />
-                Log session
+                Log separately
               </button>
-            )}
-            <button
-              type="button"
-              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-rose-600"
-              onClick={onCancel}
-              aria-label="Discard this timer"
-              title="Discard without logging"
-            >
-              <X size={14} />
-            </button>
-          </div>
+              <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={onCancel} title="Discard without logging">
+                <X size={13} className="mr-1" />
+                Discard
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
