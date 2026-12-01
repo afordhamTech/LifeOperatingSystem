@@ -117,13 +117,13 @@ export function createMcatActions(deps: McatActionDeps) {
 
   const startTimer = (topicId: string, occurrenceId: string | null) => {
     const at = deps.now();
-    timer.set({ topicId, elapsedMs: 0, isRunning: true, lastResumedAt: at, startedAt: at, occurrenceId, detachedFrom: null });
+    timer.set({ topicId, elapsedMs: 0, isRunning: true, lastResumedAt: at, startedAt: at, pausedAt: null, occurrenceId, detachedFrom: null });
   };
 
   const pauseTimer = () => {
     const current = timer.get();
     if (!current || !current.isRunning) return;
-    timer.set({ ...current, elapsedMs: elapsedOf(current), isRunning: false, lastResumedAt: null });
+    timer.set({ ...current, elapsedMs: elapsedOf(current), isRunning: false, lastResumedAt: null, pausedAt: deps.now() });
   };
 
   /** Resuming a leftover makes it a session in progress again. */
@@ -141,7 +141,7 @@ export function createMcatActions(deps: McatActionDeps) {
     const occurrenceId = current.occurrenceId && canLogAgainst(current.occurrenceId) ? current.occurrenceId : null;
     // Taken off a day it can't be logged against, it is a leftover from then on.
     const detachedFrom = current.occurrenceId && !occurrenceId ? current.occurrenceId : current.detachedFrom ?? null;
-    timer.set({ ...current, occurrenceId, detachedFrom, elapsedMs: elapsed, isRunning: false, lastResumedAt: null });
+    timer.set({ ...current, occurrenceId, detachedFrom, elapsedMs: elapsed, isRunning: false, lastResumedAt: null, pausedAt: deps.now() });
     return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed) };
   };
 
@@ -163,6 +163,7 @@ export function createMcatActions(deps: McatActionDeps) {
       elapsedMs: elapsedOf(current),
       isRunning: false,
       lastResumedAt: null,
+      pausedAt: deps.now(),
     });
   };
 
@@ -249,7 +250,15 @@ export function createMcatActions(deps: McatActionDeps) {
       if (!current || !canLogAgainst(occurrenceId)) return null;
       if (current.occurrenceId !== occurrenceId && !isLiveStudyNow(current, today)) return null;
       const elapsed = elapsedOf(current);
-      timer.set({ ...current, occurrenceId, detachedFrom: null, elapsedMs: elapsed, isRunning: false, lastResumedAt: null });
+      timer.set({
+        ...current,
+        occurrenceId,
+        detachedFrom: null,
+        elapsedMs: elapsed,
+        isRunning: false,
+        lastResumedAt: null,
+        pausedAt: deps.now(),
+      });
       return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed) };
     },
 

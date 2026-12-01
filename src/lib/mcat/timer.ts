@@ -2,7 +2,7 @@
 // Shared by the actions (what Start, Mark done and Stop do with a timer) and
 // the timer card (what it shows), so the two can't disagree.
 import { toDateKey } from "@/lib/date-helpers";
-import { activeSessionElapsedMs, type ActiveMcatSession } from "@/lib/mcat/foundation";
+import { activeSessionElapsedMs, activeSessionLastUsedAt, type ActiveMcatSession } from "@/lib/mcat/foundation";
 import type { McatPlanOccurrence } from "@/lib/mcat/plan";
 import type { McatControlCenterSnapshot } from "@/lib/mcat/types";
 
@@ -58,6 +58,34 @@ export function timerStopsAt(timer: ActiveMcatSession, plan: PlanDays): number |
 export function timerElapsedMs(timer: ActiveMcatSession, plan: PlanDays, now: number): number {
   const stopsAt = timerStopsAt(timer, plan);
   return activeSessionElapsedMs(timer, stopsAt === null ? now : Math.min(now, stopsAt));
+}
+
+/**
+ * The timer paused at its day's finish, once a snapshot shows that a running
+ * timer's day was finished elsewhere. Saving it paused makes the stop final:
+ * a later snapshot without that day (a restart on another device) can't start
+ * the clock again. Null when the timer needs no change.
+ */
+export function timerPausedAtFinish(timer: ActiveMcatSession, plan: PlanDays, now: number): ActiveMcatSession | null {
+  if (timerStopsAt(timer, plan) === null) return null;
+  return { ...timer, elapsedMs: timerElapsedMs(timer, plan, now), isRunning: false, lastResumedAt: null, pausedAt: now };
+}
+
+/** Says what became of a leftover's minutes when it is dropped on load (see isStaleActiveSession). */
+export function staleTimerMessage(saved: ActiveMcatSession): string {
+  const since = new Date(activeSessionLastUsedAt(saved)).toLocaleDateString();
+  const minutes = Math.round(saved.elapsedMs / 60_000);
+  const addThem = "If those minutes should count, add them with Log session.";
+  if (saved.isRunning) {
+    // A clock left running for a day measured nothing real after its last
+    // resume, but the minutes it held before then are real study.
+    return minutes >= 1
+      ? `Cleared a study timer left running since ${since}. It held ${minutes} min from before then. ${addThem}`
+      : `Cleared a study timer left running since ${since}.`;
+  }
+  return minutes >= 1
+    ? `Cleared an old paused study timer from ${since} (${minutes} min). ${addThem}`
+    : `Cleared an old study timer from ${since}.`;
 }
 
 /**

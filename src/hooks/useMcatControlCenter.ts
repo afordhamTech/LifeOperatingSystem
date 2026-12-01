@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useMcatData } from "@/hooks/useMcatData";
 import {
@@ -11,27 +11,21 @@ import {
   type McatReplacedTimer,
 } from "@/lib/mcat/actions";
 import { readActiveSessionMirror, writeActiveSessionMirror } from "@/lib/mcat/active-session-mirror";
+import type { McatRawData } from "@/lib/mcat/loader";
 import { isStaleActiveSession, type ActiveMcatSession, type McatSrsRating, type McatTopicStatus } from "@/lib/mcat/foundation";
 import { fetchMcatFoundationMeta, saveMcatActiveSession } from "@/lib/mcat/repository";
+import { staleTimerMessage, timerPausedAtFinish } from "@/lib/mcat/timer";
 import { notifyLifeeeDataChanged } from "@/lib/prompt-context-events";
 
 const wallClock = () => Date.now();
 
-/** A timer on no plan day from more than a day ago is a leftover; don't resume it. */
+/** A timer on no plan day untouched for more than a day is a leftover; don't resume it. */
 function freshTimer(session: ActiveMcatSession | null): ActiveMcatSession | null {
   return session && !isStaleActiveSession(session, wallClock()) ? session : null;
 }
 
-/** Says what became of a leftover's minutes when it is dropped on load. */
-function staleTimerMessage(saved: ActiveMcatSession): string {
-  const since = new Date(saved.startedAt).toLocaleDateString();
-  // A clock left running measured nothing real; a paused one holds real minutes.
-  if (saved.isRunning) return `Cleared a study timer left running since ${since}.`;
-  const minutes = Math.round(saved.elapsedMs / 60_000);
-  return minutes >= 1
-    ? `Cleared an old paused study timer from ${since} (${minutes} min). If those minutes should count, add them with Log session.`
-    : `Cleared an old study timer from ${since}.`;
-}
+/** While a plan day's timer runs, refetch this often (see useMcatData refetchInterval). */
+const RUNNING_DAY_REFETCH_MS = 60_000;
 
 /**
  * The MCAT page's hook: the shared snapshot plus the running timer and every
@@ -41,12 +35,17 @@ function staleTimerMessage(saved: ActiveMcatSession): string {
  */
 export function useMcatControlCenter() {
   const [activeSession, setActiveSession] = useState<ActiveMcatSession | null>(() => freshTimer(readActiveSessionMirror()));
-  const data = useMcatData({ hasActiveSession: Boolean(activeSession) });
+  const data = useMcatData({
+    hasActiveSession: Boolean(activeSession),
+    refetchInterval: activeSession?.isRunning && activeSession.occurrenceId ? RUNNING_DAY_REFETCH_MS : false,
+  });
   const { userId, snapshot, today, queryKey, planInstance } = data;
   const queryClient = useQueryClient();
 
   const timerRef = useRef<ActiveMcatSession | null>(activeSession);
   const changedLocally = useRef(false);
+  // The user whose saved timer has been read (or failed to load) since sign-in.
+  const [timerSyncedFor, setTimerSyncedFor] = useState<string | null>(null);
 
   const persistTimer = useCallback(
     (next: ActiveMcatSession | null) => {
@@ -63,6 +62,20 @@ export function useMcatControlCenter() {
     [userId],
   );
 
+  // A running timer whose day was finished elsewhere already stops at that
+  // finish (timerStopsAt). Saving it paused there makes the stop final, so a
+  // later snapshot without the day can't start the clock again. Runs when the
+  // saved timer arrives and whenever MCAT data loads after that, never before
+  // the sign-in read, so a stale timer on this device can't overwrite the
+  // saved one. True when it saved.
+  const pauseAtFinish = useCallback((): boolean => {
+    const current = timerRef.current;
+    const raw = queryClient.getQueryData<McatRawData>(queryKey);
+    const paused = current && raw ? timerPausedAtFinish(current, raw.input, wallClock()) : null;
+    if (paused) persistTimer(paused);
+    return Boolean(paused);
+  }, [queryClient, queryKey, persistTimer]);
+
   // Supabase is the timer's durable store: on sign-in its value replaces the
   // local mirror, unless the user already touched the timer meanwhile.
   useEffect(() => {
@@ -72,8 +85,9 @@ export function useMcatControlCenter() {
     fetchMcatFoundationMeta(userId)
       .then((meta) => {
         if (!active) return;
+        setTimerSyncedFor(userId);
         if (changedLocally.current) {
-          void saveMcatActiveSession(userId, timerRef.current).catch(() => undefined);
+          if (!pauseAtFinish()) void saveMcatActiveSession(userId, timerRef.current).catch(() => undefined);
           return;
         }
         const saved = meta.activeSession;
@@ -87,14 +101,26 @@ export function useMcatControlCenter() {
         timerRef.current = saved;
         setActiveSession(saved);
         writeActiveSessionMirror(saved);
+        pauseAtFinish();
       })
       .catch(() => {
         // Offline or failed: keep the local mirror.
+        if (active) setTimerSyncedFor(userId);
       });
     return () => {
       active = false;
     };
-  }, [userId, persistTimer]);
+  }, [userId, persistTimer, pauseAtFinish]);
+
+  // Each MCAT load after the sign-in read (a refetch, the interval, a Daily OS
+  // save) may show the timer's day finished elsewhere.
+  useEffect(() => {
+    if (!userId || timerSyncedFor !== userId) return;
+    const hash = hashKey(queryKey);
+    return queryClient.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "success" && event.query.queryHash === hash) pauseAtFinish();
+    });
+  }, [userId, timerSyncedFor, queryClient, queryKey, pauseAtFinish]);
 
   // Built at call time (event handlers), never during render.
   const buildActions = useCallback((): McatActions | null => {

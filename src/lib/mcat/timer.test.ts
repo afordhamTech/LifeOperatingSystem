@@ -1,7 +1,15 @@
 import { describe, expect, test } from "vitest";
 import type { ActiveMcatSession, McatSession } from "./foundation";
 import { generateMcatPhase0PlanOccurrences } from "./plan";
-import { canLogPlanDay, isLiveStudyNow, timerElapsedMs, timerFinishedDay, timerStopsAt } from "./timer";
+import {
+  canLogPlanDay,
+  isLiveStudyNow,
+  staleTimerMessage,
+  timerElapsedMs,
+  timerFinishedDay,
+  timerPausedAtFinish,
+  timerStopsAt,
+} from "./timer";
 
 const days = generateMcatPhase0PlanOccurrences("2026-06-01", { today: "2026-06-01", planInstanceId: "plan-1" })
   .map((d, i) => ({ ...d, id: `occ-${i + 1}` }));
@@ -57,5 +65,53 @@ describe("timer and plan days (spec §15.6)", () => {
     expect(isLiveStudyNow(runningOn(null, at(23, 30, 14)), "2026-06-15")).toBe(false);
     expect(isLiveStudyNow(runningOn("occ-1", at(9)), "2026-06-15")).toBe(false);
     expect(isLiveStudyNow({ ...runningOn(null, at(9)), detachedFrom: "occ-1" }, "2026-06-15")).toBe(false);
+  });
+});
+
+describe("making the stop at a day's finish final (third review)", () => {
+  test("a running timer on a day finished elsewhere is paused at the finish", () => {
+    const occurrences = finished("occ-1", new Date(at(19, 40)).toISOString());
+    const paused = timerPausedAtFinish({ ...runningOn("occ-1", at(19)), elapsedMs: 10 * 60_000 }, plan(occurrences), at(23));
+    expect(paused).toMatchObject({ occurrenceId: "occ-1", isRunning: false, lastResumedAt: null, pausedAt: at(23), elapsedMs: 50 * 60_000 });
+    // Once paused, a snapshot without the day (a restart elsewhere) can't start the clock again.
+    expect(timerElapsedMs(paused!, plan([]), at(23, 59))).toBe(50 * 60_000);
+  });
+
+  test("nothing changes for a day still open, a paused timer, a timer on no day, or a finish with no time", () => {
+    const occurrences = finished("occ-1", new Date(at(19, 40)).toISOString());
+    expect(timerPausedAtFinish(runningOn("occ-1", at(19)), plan(), at(23))).toBeNull();
+    expect(timerPausedAtFinish({ ...runningOn("occ-1", at(19)), isRunning: false, lastResumedAt: null }, plan(occurrences), at(23))).toBeNull();
+    expect(timerPausedAtFinish(runningOn(null, at(19)), plan(occurrences), at(23))).toBeNull();
+    expect(timerPausedAtFinish(runningOn("occ-1", at(19)), plan(finished("occ-1", null)), at(23))).toBeNull();
+  });
+
+  test("a finish time ahead of this device's clock stops the timer at now", () => {
+    const occurrences = finished("occ-1", new Date(at(20, 5)).toISOString());
+    expect(timerPausedAtFinish(runningOn("occ-1", at(19)), plan(occurrences), at(20))?.elapsedMs).toBe(60 * 60_000);
+  });
+});
+
+describe("the toast for a timer dropped as a leftover", () => {
+  const base = { topicId: "t", occurrenceId: null, startedAt: at(21, 0, 14) };
+  const day = (time: number) => new Date(time).toLocaleDateString();
+
+  test("a timer left running gives the minutes it held before its last resume", () => {
+    const message = staleTimerMessage({ ...base, isRunning: true, elapsedMs: 45 * 60_000, lastResumedAt: at(20) });
+    expect(message).toContain(`left running since ${day(at(20))}`);
+    expect(message).toContain("It held 45 min from before then.");
+    expect(message).toContain("Log session");
+    expect(staleTimerMessage({ ...base, isRunning: true, elapsedMs: 0, lastResumedAt: at(20) })).toBe(
+      `Cleared a study timer left running since ${day(at(20))}.`,
+    );
+  });
+
+  test("a paused timer gives its minutes and the day it was last paused", () => {
+    const message = staleTimerMessage({ ...base, isRunning: false, elapsedMs: 105 * 60_000, lastResumedAt: null, pausedAt: at(21) });
+    expect(message).toBe(
+      `Cleared an old paused study timer from ${day(at(21))} (105 min). If those minutes should count, add them with Log session.`,
+    );
+    expect(staleTimerMessage({ ...base, isRunning: false, elapsedMs: 10_000, lastResumedAt: null })).toBe(
+      `Cleared an old study timer from ${day(base.startedAt)}.`,
+    );
   });
 });

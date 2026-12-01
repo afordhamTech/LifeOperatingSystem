@@ -482,3 +482,33 @@ describe("second review fixes", () => {
     });
   });
 });
+
+describe("third review fixes: every pause records when it happened", () => {
+  const at = (hour: number, minute = 0, day = 15) => new Date(2026, 5, day, hour, minute).getTime();
+  const runningOn = (occurrenceId: string | null, since: number): ActiveMcatSession => ({
+    topicId: "chemical-processes-buffers", elapsedMs: 0, isRunning: true, lastResumedAt: since, startedAt: since, occurrenceId,
+  });
+
+  test("Pause, Stop & log, Mark done and Skip each record the pause time; Start begins with none", async () => {
+    const paused = setup({ timer: runningOn(null, at(19)), now: at(19, 30) });
+    paused.actions.pauseTimer();
+    expect(paused.timer.current).toMatchObject({ isRunning: false, pausedAt: at(19, 30) });
+
+    const stopped = setup({ timer: runningOn(null, at(19)), now: at(19, 45) });
+    stopped.actions.stopTimer();
+    expect(stopped.timer.current).toMatchObject({ isRunning: false, pausedAt: at(19, 45) });
+
+    const done = setup({ timer: runningOn(buffersDay.id, at(19)), occurrences: inProgress(buffersDay.id), now: at(20) });
+    await done.actions.markDone(buffersDay.id);
+    expect(done.timer.current).toMatchObject({ occurrenceId: buffersDay.id, isRunning: false, pausedAt: at(20) });
+
+    const skipped = setup({ timer: runningOn(buffersDay.id, at(19)), now: at(19, 50) });
+    await skipped.actions.skipOccurrence(buffersDay.id, "sick");
+    expect(skipped.timer.current).toMatchObject({ detachedFrom: buffersDay.id, isRunning: false, pausedAt: at(19, 50) });
+
+    const started = setup({ now: at(21) });
+    await started.actions.startOccurrence(buffersDay.id);
+    expect(started.timer.current).toMatchObject({ isRunning: true, pausedAt: null });
+  });
+});
+

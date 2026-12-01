@@ -12,7 +12,7 @@ function memoryStorage() {
   };
 }
 
-const running = { topicId: "t1", elapsedMs: 1000, isRunning: true, lastResumedAt: 123, startedAt: 100, occurrenceId: "occ-1", detachedFrom: null };
+const running = { topicId: "t1", elapsedMs: 1000, isRunning: true, lastResumedAt: 123, startedAt: 100, pausedAt: null, occurrenceId: "occ-1", detachedFrom: null };
 
 describe("running-timer mirror (spec §3 decision 6)", () => {
   test("round-trips a session and clears it with null", () => {
@@ -61,6 +61,31 @@ describe("stale timers (pre-promotion review)", () => {
   test("a timer on a plan day is never stale, so a day left for log later keeps its minutes however late", () => {
     const keptForLogLater = { ...running, isRunning: false, lastResumedAt: null, elapsedMs: 47 * 60_000, startedAt: at - 3 * STALE_ACTIVE_SESSION_MS };
     expect(isStaleActiveSession(keptForLogLater, at)).toBe(false);
+  });
+
+  test("a Study now session resumed the next evening counts from that resume, so it isn't dropped while in use", () => {
+    // Started 21:00 the night before, paused at 21:45 with 45 min, resumed 20:00 today.
+    const resumed = {
+      ...running, occurrenceId: null, elapsedMs: 45 * 60_000,
+      startedAt: at - 24 * 60 * 60_000 - 5 * 60_000, lastResumedAt: at - 65 * 60_000, pausedAt: at - 23 * 60 * 60_000 - 20 * 60_000,
+    };
+    expect(isStaleActiveSession(resumed, at)).toBe(false);
+    // Left running more than a day after its last resume, it is a leftover again.
+    expect(isStaleActiveSession(resumed, resumed.lastResumedAt + STALE_ACTIVE_SESSION_MS + 60_000)).toBe(true);
+  });
+
+  test("a timer paused recently isn't stale, even if it was first started more than a day ago", () => {
+    const paused = { ...running, occurrenceId: null, isRunning: false, lastResumedAt: null, startedAt: at - 30 * 60 * 60_000 };
+    expect(isStaleActiveSession({ ...paused, pausedAt: at - 5 * 60_000 }, at)).toBe(false);
+    expect(isStaleActiveSession({ ...paused, pausedAt: null }, at)).toBe(true);
+    expect(isStaleActiveSession({ ...paused, pausedAt: at - STALE_ACTIVE_SESSION_MS - 60_000 }, at)).toBe(true);
+  });
+
+  test("when it was paused survives the mirror round trip", () => {
+    const storage = memoryStorage();
+    const paused = { ...running, isRunning: false, lastResumedAt: null, pausedAt: 456 };
+    writeActiveSessionMirror(paused, storage);
+    expect(readActiveSessionMirror(storage)).toEqual(paused);
   });
 
   test("a leftover's detached day survives the mirror round trip", () => {
