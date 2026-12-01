@@ -14,11 +14,14 @@ export function TopicDetailDialog({
   onStartSession,
   onReview,
   onSetStatus,
+  timerActive = false,
 }: {
   topicId: string | null;
   snapshot: McatControlCenterSnapshot;
   onClose: () => void;
+  /** With a timer already going, this moves that timer to the topic instead. */
   onStartSession: (topicId: string) => void;
+  timerActive?: boolean;
   onReview: (topicId: string, rating: McatSrsRating) => void;
   onSetStatus: (topicId: string, status: McatTopicStatus) => void;
 }) {
@@ -58,7 +61,7 @@ export function TopicDetailDialog({
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => onStartSession(topic.id)}>
                   <Play size={13} className="mr-1.5" />
-                  Start session
+                  {timerActive ? "Switch timer to this topic" : "Start session"}
                 </button>
                 <div className="flex flex-wrap gap-1" role="group" aria-label="Spaced-repetition review">
                   {([1, 2, 3, 4] as const).map((rating) => (

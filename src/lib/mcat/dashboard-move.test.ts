@@ -28,7 +28,17 @@ describe("getMcatDashboardMove (Daily OS MCAT line)", () => {
     expect(move.detail).toMatch(/restart/i);
   });
 
-  test("with no MCAT data loaded it still gives a sensible start", () => {
+  test("with no MCAT data (signed out) it still gives a sensible start", () => {
     expect(getMcatDashboardMove(null, ok).title).toBe("Start foundation baseline");
+    expect(getMcatDashboardMove(null, ok, "unauthenticated").title).toBe("Start foundation baseline");
+  });
+
+  test("while MCAT data loads, or after it fails, it doesn't invent a 'no sessions yet' move", () => {
+    const loading = getMcatDashboardMove(null, ok, "loading");
+    expect(loading.title).toMatch(/Loading/);
+    expect(`${loading.title} ${loading.detail}`).not.toMatch(/No MCAT sessions/);
+    const failed = getMcatDashboardMove(null, ok, "error");
+    expect(failed.title).toMatch(/didn't load/);
+    expect(`${failed.title} ${failed.detail}`).not.toMatch(/No MCAT sessions/);
   });
 });

@@ -30,7 +30,11 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-export function applySessionToTopic(topic: McatTopic, outcome: McatSessionOutcome, today: string): McatTopic {
+/**
+ * `studiedOn` is the day the session counts toward. A late log for an earlier
+ * day never moves `lastReviewed` backwards past a later review.
+ */
+export function applySessionToTopic(topic: McatTopic, outcome: McatSessionOutcome, studiedOn: string): McatTopic {
   const attempted = Math.max(0, Math.floor(outcome.questionsAttempted));
   const correct = Math.min(Math.max(0, Math.floor(outcome.questionsCorrect)), attempted);
   const hasQuestions = attempted > 0;
@@ -47,7 +51,7 @@ export function applySessionToTopic(topic: McatTopic, outcome: McatSessionOutcom
     weakness: hasQuestions ? clamp(topic.weakness + (accuracy < 0.6 ? 1 : -0.5), 1, 10) : topic.weakness,
     retestUrgency: hasQuestions ? Math.min(10, topic.retestUrgency + (accuracy < 0.7 ? 1 : 0)) : topic.retestUrgency,
     flashcardsDue: topic.flashcardsDue + Math.max(0, Math.floor(outcome.flashcardsMade)),
-    lastReviewed: today,
+    lastReviewed: topic.lastReviewed && topic.lastReviewed > studiedOn ? topic.lastReviewed : studiedOn,
   };
 }
 
