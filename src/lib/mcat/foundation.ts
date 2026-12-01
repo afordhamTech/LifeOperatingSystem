@@ -153,6 +153,13 @@ export type ActiveMcatSession = {
   startedAt: number;
   /** The plan day this timer was started for, if any (spec §15.6). */
   occurrenceId?: string | null;
+  /**
+   * The plan day this timer was taken off because that day can no longer take
+   * its minutes (skipped, moved, nothing to log, archived by a restart, or
+   * not loggable when the timer was stopped). Such a leftover is never
+   * mistaken for a Study now session: the next Start replaces it.
+   */
+  detachedFrom?: string | null;
 };
 
 export function normalizeActiveMcatSession(value: unknown): ActiveMcatSession | null {
@@ -173,6 +180,7 @@ export function normalizeActiveMcatSession(value: unknown): ActiveMcatSession | 
     lastResumedAt: typeof session.lastResumedAt === "number" ? session.lastResumedAt : null,
     startedAt: typeof session.startedAt === "number" ? session.startedAt : Date.now(),
     occurrenceId: typeof session.occurrenceId === "string" ? session.occurrenceId : null,
+    detachedFrom: typeof session.detachedFrom === "string" ? session.detachedFrom : null,
   };
 }
 
@@ -185,12 +193,13 @@ export function activeSessionElapsedMs(session: ActiveMcatSession, now = Date.no
 export const STALE_ACTIVE_SESSION_MS = 24 * 60 * 60 * 1000;
 
 /**
- * True for a timer started more than a day ago, such as one the retired MCAT
- * page left behind. Its minutes can't be attributed to anything, and keeping
- * it would block the day-linked timer that Start creates.
+ * True for a timer on no plan day that was started more than a day ago, such
+ * as the one the retired MCAT page left behind. Nothing will log its minutes.
+ * A timer on a plan day is never stale: a day finished and left for "log
+ * later" keeps its minutes until it is logged, however late.
  */
 export function isStaleActiveSession(session: ActiveMcatSession, now = Date.now()): boolean {
-  return now - session.startedAt > STALE_ACTIVE_SESSION_MS;
+  return !session.occurrenceId && now - session.startedAt > STALE_ACTIVE_SESSION_MS;
 }
 
 const STUDY_NOW = new Set([

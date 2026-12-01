@@ -71,6 +71,7 @@ export default function McatPreviewPage() {
     deleteCarsEntry: saved,
     deleteError: saved,
     startTimer: (topicId, occurrenceId = null) => timerActions().startTimer(topicId, occurrenceId),
+    startTopicSession: (topicId) => void timerActions().startTopicSession(topicId),
     pauseTimer: () => timerActions().pauseTimer(),
     resumeTimer: () => timerActions().resumeTimer(),
     stopTimer: () => timerActions().stopTimer(),

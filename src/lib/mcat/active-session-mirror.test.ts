@@ -12,7 +12,7 @@ function memoryStorage() {
   };
 }
 
-const running = { topicId: "t1", elapsedMs: 1000, isRunning: true, lastResumedAt: 123, startedAt: 100, occurrenceId: "occ-1" };
+const running = { topicId: "t1", elapsedMs: 1000, isRunning: true, lastResumedAt: 123, startedAt: 100, occurrenceId: "occ-1", detachedFrom: null };
 
 describe("running-timer mirror (spec §3 decision 6)", () => {
   test("round-trips a session and clears it with null", () => {
@@ -53,8 +53,20 @@ describe("stale timers (pre-promotion review)", () => {
   });
 
   test("a timer from today, or from late last night, is not", () => {
-    const recent = { ...running, startedAt: at - STALE_ACTIVE_SESSION_MS + 60_000 };
-    expect(isStaleActiveSession(recent, at)).toBe(false);
-    expect(isStaleActiveSession({ ...running, startedAt: at - 3 * 60 * 60_000 }, at)).toBe(false);
+    const studyNow = { ...running, occurrenceId: null };
+    expect(isStaleActiveSession({ ...studyNow, startedAt: at - STALE_ACTIVE_SESSION_MS + 60_000 }, at)).toBe(false);
+    expect(isStaleActiveSession({ ...studyNow, startedAt: at - 3 * 60 * 60_000 }, at)).toBe(false);
+  });
+
+  test("a timer on a plan day is never stale, so a day left for log later keeps its minutes however late", () => {
+    const keptForLogLater = { ...running, isRunning: false, lastResumedAt: null, elapsedMs: 47 * 60_000, startedAt: at - 3 * STALE_ACTIVE_SESSION_MS };
+    expect(isStaleActiveSession(keptForLogLater, at)).toBe(false);
+  });
+
+  test("a leftover's detached day survives the mirror round trip", () => {
+    const storage = memoryStorage();
+    const leftover = { ...running, occurrenceId: null, detachedFrom: "occ-1", isRunning: false, lastResumedAt: null };
+    writeActiveSessionMirror(leftover, storage);
+    expect(readActiveSessionMirror(storage)).toEqual(leftover);
   });
 });

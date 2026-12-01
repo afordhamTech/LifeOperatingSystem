@@ -41,6 +41,11 @@ import { MCAT_QUERY_ROOT, useMcatData } from "@/hooks/useMcatData";
 import { buildMcatPromptBlock } from "@/lib/mcat/prompt-export";
 import { calcNutritionStatus } from "@/lib/calculations";
 import type { PromptBuilderContext } from "@/lib/prompt-builders";
+import { LIFEEE_CONTEXT_INVALIDATE_EVENT, isMcatTaskChange } from "@/lib/prompt-context-events";
+
+// Pages announce Lifeee writes with this event (persistence-runner, the MCAT
+// page, and Daily OS task saves), so the context re-fetches without a reload.
+export { LIFEEE_CONTEXT_INVALIDATE_EVENT };
 
 function dedupeById(tasks: Task[]): Task[] {
   const seen = new Set<string>();
@@ -51,19 +56,6 @@ function dedupeById(tasks: Task[]): Task[] {
     result.push(task);
   }
   return result;
-}
-
-// Event name dispatched by pages after they write Lifeee data, so the
-// canonical prompt context can re-fetch and stay fresh without a reload.
-export const LIFEEE_CONTEXT_INVALIDATE_EVENT = "lifeee:prompt-context-invalidate";
-
-/**
- * `mcatFresh`: the caller just refetched the MCAT query itself (the MCAT
- * page's own mutations), so only the Lifeee context needs to reload.
- */
-export function invalidateCanonicalPromptContext(options: { mcatFresh?: boolean } = {}) {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(LIFEEE_CONTEXT_INVALIDATE_EVENT, { detail: { mcatFresh: Boolean(options.mcatFresh) } }));
 }
 
 const EMPTY_CONTEXT: PromptBuilderContext = {};
@@ -92,12 +84,11 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
     if (typeof window === "undefined") return;
     const handler = (event: Event) => {
       setReloadKey((k) => k + 1);
-      // A Daily OS write can finish an MCAT plan day's task; refetch so the
-      // loader reconciles it and the Dashboard line and this export update
-      // now, not after the next page visit. One request at a time.
-      if (!(event instanceof CustomEvent && event.detail?.mcatFresh)) {
-        void queryClient.invalidateQueries({ queryKey: [MCAT_QUERY_ROOT] }, { cancelRefetch: false });
-      }
+      // An MCAT plan day's task changed in the Daily OS (say, finished):
+      // refetch so the loader reconciles the day now, and the Dashboard line,
+      // this export and /mcat update without a reload. A fetch already in
+      // flight may have read the task before the write, so it is replaced.
+      if (isMcatTaskChange(event)) void queryClient.invalidateQueries({ queryKey: [MCAT_QUERY_ROOT] });
     };
     window.addEventListener(LIFEEE_CONTEXT_INVALIDATE_EVENT, handler);
     return () => window.removeEventListener(LIFEEE_CONTEXT_INVALIDATE_EVENT, handler);

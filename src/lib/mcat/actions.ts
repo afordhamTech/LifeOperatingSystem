@@ -2,7 +2,6 @@
 // current snapshot (spec §14.1). The React hook binds them to state, toasts,
 // and query invalidation; keeping the logic here makes it testable in node.
 import {
-  activeSessionElapsedMs,
   applyMcatSrsReview,
   type ActiveMcatSession,
   type McatSrsRating,
@@ -30,6 +29,7 @@ import {
 } from "@/lib/mcat/repository";
 import { buildSeedPayload, seedStartFor } from "@/lib/mcat/seed";
 import { planDayStudyDate } from "@/lib/mcat/snapshot";
+import { canLogPlanDay, isLiveStudyNow, planDayHasLog, timerElapsedMs, timerFinishedDay } from "@/lib/mcat/timer";
 import { topicIdForOccurrence } from "@/lib/mcat/topic-map";
 import type { McatControlCenterSnapshot, McatPlanInstance } from "@/lib/mcat/types";
 
@@ -50,6 +50,14 @@ export type McatActionDeps = {
 
 /** What the log dialog opens with after Mark done or Stop (spec §15.6). */
 export type McatLogPrefill = { occurrenceId: string | null; topicId: string | null; minutes: number };
+
+/**
+ * A timer that a new one replaced (Start, or Topic details "Start session"),
+ * so the caller can say what became of its minutes. `finishedDayId` is the
+ * finished, unlogged day it was kept for: those minutes belong in that day's
+ * log. Null when nothing with any minutes was replaced.
+ */
+export type McatReplacedTimer = { minutes: number; finishedDayId: string | null };
 
 export type McatLogSessionInput = {
   topicId: string;
@@ -97,62 +105,80 @@ export function createMcatActions(deps: McatActionDeps) {
     return occurrence;
   };
 
+  /** Elapsed time as of now; a timer whose day was finished elsewhere stops at that finish. */
+  const elapsedOf = (current: ActiveMcatSession) => timerElapsedMs(current, snapshot, deps.now());
+
+  /**
+   * Logging a second session for a day fails on
+   * mcat_sessions_occurrence_unique_idx, so a day that can't take one is
+   * logged ad hoc instead.
+   */
+  const canLogAgainst = (occurrenceId: string): boolean => canLogPlanDay(snapshot, occurrenceId);
+
   const startTimer = (topicId: string, occurrenceId: string | null) => {
     const at = deps.now();
-    timer.set({ topicId, elapsedMs: 0, isRunning: true, lastResumedAt: at, startedAt: at, occurrenceId });
+    timer.set({ topicId, elapsedMs: 0, isRunning: true, lastResumedAt: at, startedAt: at, occurrenceId, detachedFrom: null });
   };
 
   const pauseTimer = () => {
     const current = timer.get();
     if (!current || !current.isRunning) return;
-    timer.set({ ...current, elapsedMs: activeSessionElapsedMs(current, deps.now()), isRunning: false, lastResumedAt: null });
+    timer.set({ ...current, elapsedMs: elapsedOf(current), isRunning: false, lastResumedAt: null });
   };
 
+  /** Resuming a leftover makes it a session in progress again. */
   const resumeTimer = () => {
     const current = timer.get();
     if (!current || current.isRunning) return;
-    timer.set({ ...current, isRunning: true, lastResumedAt: deps.now() });
-  };
-
-  /**
-   * A plan day a timer may still log against: loaded, not skipped, and not
-   * logged yet (perhaps from another device). Logging a second session for a
-   * day fails on mcat_sessions_occurrence_unique_idx, so anything else is
-   * logged ad hoc instead.
-   */
-  const canLogAgainst = (occurrenceId: string): boolean => {
-    const occurrence = snapshot.occurrences.find((o) => o.id === occurrenceId);
-    return Boolean(occurrence && occurrence.status !== "skipped" && !snapshot.sessions.some((s) => s.occurrenceId === occurrenceId));
+    timer.set({ ...current, isRunning: true, lastResumedAt: deps.now(), detachedFrom: null });
   };
 
   /** Pause and hand back what the log dialog needs; logging then clears it. */
   const stopTimer = (): McatLogPrefill | null => {
     const current = timer.get();
     if (!current) return null;
-    const elapsed = activeSessionElapsedMs(current, deps.now());
+    const elapsed = elapsedOf(current);
     const occurrenceId = current.occurrenceId && canLogAgainst(current.occurrenceId) ? current.occurrenceId : null;
-    timer.set({ ...current, occurrenceId, elapsedMs: elapsed, isRunning: false, lastResumedAt: null });
+    // Taken off a day it can't be logged against, it is a leftover from then on.
+    const detachedFrom = current.occurrenceId && !occurrenceId ? current.occurrenceId : current.detachedFrom ?? null;
+    timer.set({ ...current, occurrenceId, detachedFrom, elapsedMs: elapsed, isRunning: false, lastResumedAt: null });
     return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed) };
   };
 
   const cancelTimer = () => timer.set(null);
 
   /**
-   * Keep the studied minutes but detach the timer from a plan day that is
-   * going away (skipped, or archived by a restart), so they are logged as an
-   * ad-hoc session rather than against that day.
+   * Keep the studied minutes but take the timer off a plan day that is going
+   * away (skipped, moved, nothing to log, or archived by a restart). Its clock
+   * stops there. Stop & log still logs it ad hoc, and the next Start replaces
+   * it instead of counting those minutes toward a different day.
    */
-  const unlinkTimer = (occurrenceId: string | null) => {
+  const detachTimer = (occurrenceId: string | null) => {
     const current = timer.get();
-    if (current?.occurrenceId && (occurrenceId === null || current.occurrenceId === occurrenceId)) {
-      timer.set({ ...current, occurrenceId: null });
-    }
+    if (!current?.occurrenceId || (occurrenceId !== null && current.occurrenceId !== occurrenceId)) return;
+    timer.set({
+      ...current,
+      occurrenceId: null,
+      detachedFrom: current.occurrenceId,
+      elapsedMs: elapsedOf(current),
+      isRunning: false,
+      lastResumedAt: null,
+    });
   };
 
   /** Point the running (or paused) timer at a different topic. */
   const setTimerTopic = (topicId: string) => {
     const current = timer.get();
     if (current) timer.set({ ...current, topicId });
+  };
+
+  /** What a timer about to be replaced held, for the caller to report; null under a minute. */
+  const replacing = (current: ActiveMcatSession | null): McatReplacedTimer | null => {
+    if (!current) return null;
+    const minutes = Math.round(elapsedOf(current) / 60_000);
+    if (minutes < 1) return null;
+    const finished = timerFinishedDay(current, snapshot);
+    return { minutes, finishedDayId: finished && canLogAgainst(finished.id) ? finished.id : null };
   };
 
   return {
@@ -169,73 +195,98 @@ export function createMcatActions(deps: McatActionDeps) {
 
     async restartPlan(startDate: string): Promise<void> {
       await rpcRestartPlan(buildSeedPayload(startDate));
-      unlinkTimer(null);
+      detachTimer(null);
     },
 
     /**
-     * Starts the day and its timer (spec §14.1 meta). Returns the minutes of
-     * an earlier finished day's unlogged timer that this start replaced, so
-     * the caller can say so; otherwise null.
+     * Starts the day and its timer (spec §14.1 meta, §15.6). A Study now
+     * session from today becomes the day's timer, keeping its minutes and
+     * topic. Any other timer gives way to a new one, and what it held is
+     * returned so the caller can say so.
      */
-    async startOccurrence(occurrenceId: string): Promise<McatLogPrefill | null> {
+    async startOccurrence(occurrenceId: string): Promise<McatReplacedTimer | null> {
       const occurrence = occurrenceById(occurrenceId);
       await rpcStartOccurrence(occurrence.id, buildOccurrenceTaskPayload(occurrence, today));
       const dayTopicId = topicIdForOccurrence(occurrence, snapshot.topics) ?? "";
+      // A day that already has its session (Stop & log earlier) takes no
+      // timer: nothing more can be logged against it, so leave any timer as is.
+      if (planDayHasLog(snapshot, occurrence.id)) return null;
       const current = timer.get();
-      if (!current) {
-        startTimer(dayTopicId, occurrence.id);
+      if (current?.occurrenceId === occurrence.id) {
+        resumeTimer();
         return null;
       }
-      // A timer not tied to any day (Study now, then Start) is this day's
-      // study: link it, keeping its minutes, so Mark done can log them.
-      if (!current.occurrenceId) {
-        timer.set({ ...current, topicId: current.topicId || dayTopicId, occurrenceId: occurrence.id });
+      if (current && isLiveStudyNow(current, today)) {
+        timer.set({
+          ...current,
+          topicId: current.topicId || dayTopicId,
+          occurrenceId: occurrence.id,
+          isRunning: true,
+          lastResumedAt: current.isRunning ? current.lastResumedAt : deps.now(),
+        });
         return null;
       }
-      // A timer kept for a finished day that was never logged ("log later")
-      // gives way to the new day; one on an open day is never clobbered.
-      const linkedDay = snapshot.occurrences.find((o) => o.id === current.occurrenceId);
-      if (current.occurrenceId === occurrence.id || linkedDay?.status !== "completed") return null;
-      const replaced: McatLogPrefill = {
-        occurrenceId: current.occurrenceId,
-        topicId: current.topicId || null,
-        minutes: wholeMinutes(activeSessionElapsedMs(current, deps.now())),
-      };
-      const unlogged = canLogAgainst(current.occurrenceId);
+      // Giving way: a timer kept for a finished day ("log later"), a leftover
+      // from a skipped or dismissed day, a Study now session from an earlier
+      // day, or a timer on another day, which this start moves back to
+      // available (one day in progress at a time).
+      const replaced = replacing(current);
       startTimer(dayTopicId, occurrence.id);
-      return unlogged ? replaced : null;
+      return replaced;
     },
 
     /**
-     * Returns a log prefill when a timer was on this day (or on no day).
-     * The timer is paused and kept, not cleared, so closing the dialog
-     * ("log later") keeps the minutes for Log results (spec §15.6). Logging
-     * the day clears it.
+     * Returns a log prefill when the day's own timer, or a Study now session
+     * from today, was going (spec §15.6). The timer is paused and kept on the
+     * day, not cleared, so closing the dialog ("log later") keeps the minutes
+     * for Log results. Logging the day clears it. A day that already has a
+     * session (Stop & log before Mark done) takes no prefill, since a second
+     * session for it would fail.
      */
     async markDone(occurrenceId: string): Promise<McatLogPrefill | null> {
       await rpcMarkDone(occurrenceId, null);
       const current = timer.get();
-      if (!current || (current.occurrenceId && current.occurrenceId !== occurrenceId)) return null;
-      const elapsed = activeSessionElapsedMs(current, deps.now());
-      timer.set({ ...current, occurrenceId, elapsedMs: elapsed, isRunning: false, lastResumedAt: null });
+      if (!current || !canLogAgainst(occurrenceId)) return null;
+      if (current.occurrenceId !== occurrenceId && !isLiveStudyNow(current, today)) return null;
+      const elapsed = elapsedOf(current);
+      timer.set({ ...current, occurrenceId, detachedFrom: null, elapsedMs: elapsed, isRunning: false, lastResumedAt: null });
       return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed) };
+    },
+
+    /**
+     * Topic details "Start session": points the timer in progress at the
+     * topic, keeping its minutes and day. A timer that only waits to log a
+     * finished day is never retargeted; it gives way to a new session, and
+     * what it held is returned so the caller can say so.
+     */
+    startTopicSession(topicId: string): McatReplacedTimer | null {
+      const current = timer.get();
+      if (current && !timerFinishedDay(current, snapshot)) {
+        setTimerTopic(topicId);
+        return null;
+      }
+      const replaced = replacing(current);
+      startTimer(topicId, null);
+      return replaced;
     },
 
     async skipOccurrence(occurrenceId: string, reason: string): Promise<void> {
       const trimmed = reason.trim();
       if (!trimmed) throw new Error("A reason is required to skip a day.");
       await rpcSkipOccurrence(occurrenceId, trimmed);
-      unlinkTimer(occurrenceId);
+      detachTimer(occurrenceId);
     },
 
     async moveOccurrence(occurrenceId: string, newDate: string): Promise<void> {
       await rpcMoveOccurrence(occurrenceId, newDate, localMidnightIso(newDate));
+      // The moved day goes back to planned, so a timer on it stops there.
+      detachTimer(occurrenceId);
     },
 
     async dismissLogging(occurrenceId: string): Promise<void> {
       await dismissMcatOccurrenceLogging(userId, occurrenceId);
       // Nothing to log for the day, but a timer still on it keeps its minutes.
-      unlinkTimer(occurrenceId);
+      detachTimer(occurrenceId);
     },
 
     async logSession(input: McatLogSessionInput): Promise<void> {

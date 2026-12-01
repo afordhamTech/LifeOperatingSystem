@@ -56,7 +56,7 @@ This copies each user's `mcat_foundation_states.state` blob into `mcat_topics`, 
 
 Do this as close to step 4 as you can, and don't use the old `/mcat` between the export and the new build going live. Anything logged there lands only in `state`, and the move can't be re-run for a user who already has rows. If `state->>'updatedAt'` changed after your export, delete that user's rows in the four tables and run the move again (safe until the new page has written anything).
 
-`active_session` isn't moved. A timer the old page left there (the live check on 2026-11-30 found one paused timer from 2026-05-07) is cleared by the new page on first load: it drops any timer started more than 24 hours ago and says so.
+`active_session` isn't moved. A timer the old page left there (the live check on 2026-11-30 found one paused timer from 2026-05-07) is cleared by the new page on first load: it drops a timer that is on no plan day and was started more than 24 hours ago, and says so.
 
 1. `execute_sql`: `select user_id, state from public.mcat_foundation_states;` and save the JSON array to a file outside the repo (it contains your study notes).
 2. Dry run, which prints per-user counts:
@@ -92,14 +92,15 @@ On `/mcat`:
 
 1. The plan card explains where you are. With the May plan this reads "Day 4 of 70 … 67 days behind" with a **Restart plan** prompt.
 2. **Restart plan** → pick a start date → a fresh 70-day plan; the May days show as skipped ("Plan restarted").
-3. **Start** today's day → a task appears in the Daily OS (Tasks) and the timer runs. (If you pressed **Study now** first, Start takes over that timer and keeps its minutes.)
-4. **Mark done** with the timer running → the log dialog opens with your real minutes. **Log later** closes it: the day sits under **Needs logging**, and the timer stays paused on that day.
-5. **Log results** → the dialog opens with the timer's minutes, not the plan estimate. Saving clears the timer, and topic accuracy, weekly minutes, and the Review tab update.
-6. Finish an MCAT task from the Daily OS instead → the Dashboard's MCAT line updates within a few seconds, and `/mcat` shows that plan day as done. Its **Log results** uses the timer's minutes if the timer was still on that day.
-7. Log a day the morning after you finished it → the dialog says which day it counts toward, and your streak and that week's minutes include it.
-8. Reschedule a day → its task's due date in Tasks is the same calendar day (not the day before).
-9. AI Prompts drawer → the MCAT block matches the page (day, behind count, needs-logging count). Its weak topics leave out "Delay Until Coursework" topics.
-10. Days finished before this release with nothing to log → **Nothing to log** clears them.
+3. **Start** today's day → a task appears in the Daily OS (Tasks) and the timer runs. (If you pressed **Study now** earlier today, Start takes over that timer and keeps its minutes.)
+4. **Mark done** with the timer running → the log dialog opens with your real minutes. **Log later** closes it: the day sits under **Needs logging**, and the timer card says the day is finished and waiting to be logged, with **Log results** and discard.
+5. **Log results** (on the timer card, the Today card, or under Needs logging) → the dialog opens with the timer's minutes, not the plan estimate, even the next day. Saving clears the timer, and topic accuracy, weekly minutes, and the Review tab update.
+6. Start a day, then finish its task from the Daily OS instead → within a few seconds the Dashboard's MCAT line moves on and `/mcat` shows that plan day as done. The timer card stops at the moment you finished, and **Log results** uses those minutes.
+7. With a finished day's timer still waiting, **Start** the next day → a toast gives the waiting timer's minutes (enter them when you log that day), and the new day gets its own timer. A timer left from a skipped day, or from **Nothing to log**, is replaced the same way instead of counting toward the new day.
+8. Log a day the morning after you finished it → the dialog says which day it counts toward, and your streak and that week's minutes include it.
+9. Reschedule a day → its task's due date in Tasks is the same calendar day (not the day before).
+10. AI Prompts drawer → the MCAT block matches the page (day, behind count, needs-logging count). Its weak topics leave out "Delay Until Coursework" topics.
+11. Days finished before this release with nothing to log → **Nothing to log** clears them.
 
 `/mcat/preview` (dev server only) shows every state with sample data if you want to compare.
 

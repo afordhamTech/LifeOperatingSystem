@@ -28,6 +28,7 @@ import {
   type McatPlanOccurrence,
   type McatPlanOccurrenceStatus,
 } from "@/lib/mcat/plan";
+import { notifyLifeeeDataChanged } from "@/lib/prompt-context-events";
 import { supabase } from "@/lib/supabase-client";
 
 export type LifeeeSyncStatus =
@@ -1181,7 +1182,11 @@ export async function upsertUniversalTask(userId: string, task: Task, currentEne
     .maybeSingle();
 
   if (error) throw error;
-  return data ? rowToTask(data as UniversalTaskRow) : task;
+  const saved = data ? rowToTask(data as UniversalTaskRow) : task;
+  // Every Daily OS task save lands here. Finishing an MCAT plan day's task
+  // must advance the day now, so its Dashboard line and /mcat don't lag.
+  if (saved.mcat_occurrence_id || task.mcat_occurrence_id) notifyLifeeeDataChanged({ mcatTask: true });
+  return saved;
 }
 
 export async function deleteUniversalTask(userId: string, id: string) {
