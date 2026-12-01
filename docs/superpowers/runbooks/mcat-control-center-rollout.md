@@ -110,7 +110,7 @@ On `/mcat`:
 9. Reschedule a day → its task's due date in Tasks is the same calendar day (not the day before).
 10. AI Prompts drawer → the MCAT block matches the page (day, behind count, needs-logging count). Its weak topics leave out "Delay Until Coursework" topics.
 11. Days finished before this release with nothing to log → **Nothing to log** clears them.
-12. Two devices: with `/mcat` open on the laptop, **Start** a day on the phone, then **Mark done** and **Log later** there. Back on the laptop (switch to its tab or wake it) → the timer card shows that day waiting to be logged, and **Log results** opens with the phone's minutes. If a day gets logged while the other device still shows its timer, that card says the day already has its log: **Discard** it.
+12. Two devices: with `/mcat` open on the laptop, **Start** a day on the phone, then **Mark done** and **Log later** there. Back on the laptop (switch to its tab or wake it; a laptop page that stayed in view catches up within half a minute) → the timer card shows that day waiting to be logged, and **Log results** opens with the phone's minutes. Save it → the phone's timer card goes away when you wake the phone (or within half a minute if `/mcat` stays open there).
 
 `/mcat/preview` (dev server only) shows the page's states with sample data if you want to compare. Its timer only runs as Study now, so it can't show a finished day's timer waiting to be logged.
 

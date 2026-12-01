@@ -36,6 +36,7 @@ import {
   planDayHasLog,
   timerElapsedMs,
   timerFinishedDay,
+  type McatPlanDays,
   type McatReplacedTimer,
 } from "@/lib/mcat/timer";
 import { topicIdForOccurrence } from "@/lib/mcat/topic-map";
@@ -54,6 +55,12 @@ export type McatActionDeps = {
   planInstance: McatPlanInstance | null;
   timer: McatTimerStore;
   now(): number;
+  /**
+   * The newest plan days loaded, for judging a timer after an await: a read
+   * of the saved timer may have brought in another device's timer, and its
+   * day, since `snapshot` was taken. Defaults to `snapshot`.
+   */
+  latestPlan?: () => McatPlanDays;
 };
 
 /**
@@ -187,7 +194,7 @@ export function createMcatActions(deps: McatActionDeps) {
 
   /** What a timer about to be replaced held, for the caller to report; null under a minute. */
   const replacing = (current: ActiveMcatSession | null): McatReplacedTimer | null =>
-    describeReplacedTimer(current, snapshot, deps.now());
+    describeReplacedTimer(current, deps.latestPlan?.() ?? snapshot, deps.now());
 
   return {
     startTimer,

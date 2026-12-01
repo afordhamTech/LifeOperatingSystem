@@ -6,7 +6,9 @@ import { activeSessionElapsedMs, activeSessionLastUsedAt, type ActiveMcatSession
 import type { McatPlanOccurrence } from "@/lib/mcat/plan";
 import type { McatControlCenterSnapshot } from "@/lib/mcat/types";
 
-type PlanDays = Pick<McatControlCenterSnapshot, "occurrences" | "sessions">;
+/** The plan days a timer is judged against: a snapshot, or the raw MCAT load it is built from. */
+export type McatPlanDays = Pick<McatControlCenterSnapshot, "occurrences" | "sessions">;
+type PlanDays = McatPlanDays;
 
 /** The loaded plan day the timer is on, if any. */
 export function timerPlanDay(timer: ActiveMcatSession, plan: PlanDays): McatPlanOccurrence | null {

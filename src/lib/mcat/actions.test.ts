@@ -42,6 +42,8 @@ function setup(
     occurrences?: typeof days;
     sessions?: McatSession[];
     topics?: McatTopic[];
+    /** The newest plan days in the cache, if newer than the snapshot. */
+    latestPlan?: { occurrences: typeof days; sessions: McatSession[] };
   } = {},
 ) {
   const snapshot = getMcatControlCenterSnapshot({
@@ -56,6 +58,7 @@ function setup(
     planInstance: options.planInstance ?? null,
     timer: { get: () => timer.current, set: (next) => { timer.current = next; } },
     now: () => options.now ?? 1_000_000,
+    latestPlan: options.latestPlan ? () => options.latestPlan! : undefined,
   });
   return { actions, timer };
 }
@@ -294,6 +297,19 @@ describe("pre-promotion review fixes", () => {
     const { actions, timer } = setup({ timer: kept, occurrences });
     expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 23, finishedDayId: days[0].id, loggedDayId: null });
     expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, elapsedMs: 0, isRunning: true, topicId: "chemical-processes-buffers" });
+  });
+
+  test("Start judges a timer this page took from the phone while its RPC was out against the newest plan (fifth review)", async () => {
+    // The laptop's plan is from before the phone started days[0]; the read of
+    // the saved timer brought in the phone's timer, kept for "log later", and
+    // reloaded the plan days, before Start's RPC answered.
+    const phones = { topicId: "t", elapsedMs: 40 * 60_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: days[0].id };
+    const latestPlan = { occurrences: withDay(days[0].id, { status: "completed", completed_at: finishedAt(2026, 6, 15, 9) }), sessions: [] };
+    const { actions } = setup({ timer: phones, latestPlan });
+    expect(await actions.startOccurrence(buffersDay.id)).toEqual({ minutes: 40, finishedDayId: days[0].id, loggedDayId: null });
+    // Judged against the click's own plan, it read as a timer on no finished day.
+    const { actions: old } = setup({ timer: phones });
+    expect(await old.startOccurrence(buffersDay.id)).toEqual({ minutes: 40, finishedDayId: null, loggedDayId: null });
   });
 
   test("a finished day's timer that day already has a log for gives way, reported as already logged rather than to log", async () => {

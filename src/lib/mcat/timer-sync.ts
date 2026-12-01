@@ -3,7 +3,7 @@
 // changed on another device or in another tab, unless this page changed the
 // timer and Supabase hasn't confirmed that yet. Kept out of the hook so the
 // rule and the read itself are testable in node.
-import type { ActiveMcatSession } from "@/lib/mcat/foundation";
+import { isStaleActiveSession, type ActiveMcatSession } from "@/lib/mcat/foundation";
 import { isSameTimerState } from "@/lib/mcat/timer";
 
 /** What a finished read of the saved timer may do with this page's copy. */
@@ -58,8 +58,16 @@ export function createMcatTimerSync(): McatTimerSync {
   };
 }
 
+/** How often /mcat reads the saved timer while it stays in view (spec §15.6). */
+export const MCAT_TIMER_POLL_MS = 30_000;
+/** A read still waiting this long gives way to a new one, so a stuck request can't block later reads. */
+export const MCAT_TIMER_READ_GIVES_WAY_MS = 10_000;
+/** The longest a read waits for the plan days before showing a different timer. */
+export const MCAT_TIMER_RELOAD_WAIT_MS = 5_000;
+
 /** What one read of the saved timer works with; useMcatControlCenter supplies them. */
 export type McatTimerReadHooks = {
+  now(): number;
   /** Loads the saved timer from Supabase. */
   fetchSaved(): Promise<ActiveMcatSession | null>;
   /** This page's copy of the timer right now. */
@@ -67,15 +75,15 @@ export type McatTimerReadHooks = {
   /**
    * Reloads the plan days. The other device that changed the timer (Start,
    * Mark done) changed its day too, and this page's plan may be up to a
-   * minute old, so a timer from elsewhere is shown against the days as they
-   * are now. Without it, a day finished on the phone would still look under
-   * way here, and its timer would look resumable.
+   * minute old.
    */
   reloadPlan(): Promise<unknown>;
   /** False once the page has moved on (unmounted, or another sign-in). */
   wanted(): boolean;
   /** Makes the saved timer this page's copy. */
   adopt(saved: ActiveMcatSession | null): void;
+  /** Clears a saved leftover (isStaleActiveSession) everywhere, and says so. */
+  dropLeftover(saved: ActiveMcatSession): void;
   /** Saves this page's copy again: it changed during the read. */
   resave(): void;
   /**
@@ -88,15 +96,40 @@ export type McatTimerReadHooks = {
   finished(): void;
 };
 
+/** Waits for `work`, but no longer than `ms`. */
+async function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work.then(
+        () => undefined,
+        () => undefined,
+      ),
+      new Promise<void>((resolve) => {
+        timeout = setTimeout(resolve, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /**
- * Reads the saved timer, for when /mcat opens or comes back into view. A call
- * while a read is under way does nothing.
+ * Reads the saved timer, for when /mcat opens, comes back into view or back
+ * online, and every MCAT_TIMER_POLL_MS while it stays in view. One read at a
+ * time: a call while a read is under way does nothing, unless that read has
+ * waited MCAT_TIMER_READ_GIVES_WAY_MS, in which case the new read replaces it
+ * and the old one's answer is ignored.
  */
 export function createMcatTimerReader(sync: McatTimerSync, hooks: McatTimerReadHooks): () => Promise<void> {
-  let reading = false;
+  let latest = 0;
+  let underWaySince: number | null = null;
   return async () => {
-    if (reading) return;
-    reading = true;
+    const startedAt = hooks.now();
+    if (underWaySince !== null && startedAt - underWaySince < MCAT_TIMER_READ_GIVES_WAY_MS) return;
+    const id = ++latest;
+    underWaySince = startedAt;
+    const live = () => id === latest && hooks.wanted();
     const outcome = sync.beginRead();
     const before = hooks.current();
     try {
@@ -106,20 +139,31 @@ export function createMcatTimerReader(sync: McatTimerSync, hooks: McatTimerReadH
       } catch {
         return; // Offline or failed: keep this page's copy.
       }
-      if (!hooks.wanted()) return;
-      if (!isSameTimerState(saved, hooks.current())) {
-        try {
-          await hooks.reloadPlan();
-        } catch {
-          // Show it against the plan this page has; the next load corrects it.
+      if (!live()) return;
+      const local = hooks.current();
+      // Nothing to reload for when this page keeps its own copy anyway.
+      if (!isSameTimerState(saved, local) && outcome() !== "unsaved-change") {
+        if (saved && saved.startedAt !== local?.startedAt) {
+          // A timer this page doesn't have: its day may have been started or
+          // finished on the other device, so it shows only once the plan days
+          // are fresh (a day marked done there then shows as waiting to be
+          // logged, not as a paused session to resume). Not forever, though.
+          await settleWithin(hooks.reloadPlan(), MCAT_TIMER_RELOAD_WAIT_MS);
+          if (!live()) return;
+        } else {
+          // This same timer changed elsewhere, or no timer: this page's plan
+          // already has its day, so it shows at once and the days refresh
+          // alongside. Acting on it meanwhile is safe, while acting on the
+          // old copy would undo the other device's change.
+          void hooks.reloadPlan().catch(() => undefined);
         }
-        if (!hooks.wanted()) return;
       }
       // Asked only now, so a change the person made while the plan reloaded
       // still counts as theirs.
       const result = outcome();
       if (result === "use-saved") {
-        hooks.adopt(saved);
+        if (saved && isStaleActiveSession(saved, hooks.now())) hooks.dropLeftover(saved);
+        else if (!isSameTimerState(saved, hooks.current())) hooks.adopt(saved);
       } else if (result === "changed-during-read") {
         // The person changed the timer meanwhile; make sure that copy is saved.
         hooks.resave();
@@ -128,8 +172,10 @@ export function createMcatTimerReader(sync: McatTimerSync, hooks: McatTimerReadH
       }
       // On "unsaved-change" this page's copy stays; its next save goes out as usual.
     } finally {
-      reading = false;
-      if (hooks.wanted()) hooks.finished();
+      if (id === latest) {
+        underWaySince = null;
+        if (hooks.wanted()) hooks.finished();
+      }
     }
   };
 }

@@ -21,7 +21,7 @@ import {
   timerPausedAtFinish,
   type McatReplacedTimer,
 } from "@/lib/mcat/timer";
-import { createMcatTimerReader, createMcatTimerSync } from "@/lib/mcat/timer-sync";
+import { MCAT_TIMER_POLL_MS, createMcatTimerReader, createMcatTimerSync } from "@/lib/mcat/timer-sync";
 import { notifyLifeeeDataChanged } from "@/lib/prompt-context-events";
 
 const wallClock = () => Date.now();
@@ -99,31 +99,32 @@ export function useMcatControlCenter() {
   }, [queryClient, queryKey, userId]);
 
   // Supabase is the timer's durable store. Its copy replaces this page's when
-  // /mcat opens and whenever the page comes back into view (a tab switch,
-  // window focus, the phone waking), so a page left open picks up a timer
-  // started, finished, logged or discarded on another device or in another
-  // tab before the person acts on an old copy. A change made on this page
-  // that Supabase hasn't confirmed stays instead (timer-sync.ts).
+  // /mcat opens, whenever the page comes back into view (a tab switch,
+  // window focus, the phone waking) or back online, and every 30 seconds
+  // while it stays in view, so a page left open picks up a timer started,
+  // finished, logged or discarded on another device or in another tab. A
+  // change made on this page that Supabase hasn't confirmed stays instead
+  // (timer-sync.ts).
   useEffect(() => {
     if (!userId) return;
     let active = true;
     sync.reset();
     const read = createMcatTimerReader(sync, {
+      now: wallClock,
       fetchSaved: async () => (await fetchMcatFoundationMeta(userId)).activeSession,
       current: () => timerRef.current,
       reloadPlan: () => queryClient.invalidateQueries({ queryKey }),
       wanted: () => active,
       adopt: (saved) => {
-        if (saved && !freshTimer(saved)) {
-          // E.g. a timer the retired MCAT page left in May. Clear it
-          // everywhere so no device resumes it, and say so.
-          persistTimer(null);
-          toast.info(staleTimerMessage(saved));
-          return;
-        }
         timerRef.current = saved;
         setActiveSession(saved);
         writeActiveSessionMirror(saved);
+      },
+      dropLeftover: (saved) => {
+        // E.g. a timer the retired MCAT page left in May. Clear it
+        // everywhere so no device resumes it, and say so.
+        persistTimer(null);
+        toast.info(staleTimerMessage(saved));
       },
       resave: () => saveCopy(userId),
       overwrote: (saved) => {
@@ -144,13 +145,19 @@ export function useMcatControlCenter() {
     const readIfVisible = () => {
       if (document.visibilityState === "visible") void read();
     };
-    const readOnFocus = () => void read();
+    const readNow = () => void read();
     document.addEventListener("visibilitychange", readIfVisible);
-    window.addEventListener("focus", readOnFocus);
+    window.addEventListener("focus", readNow);
+    window.addEventListener("online", readNow);
+    // A window that keeps focus fires no event when the person comes back
+    // from the phone, so a page in view also reads now and then.
+    const poll = window.setInterval(readIfVisible, MCAT_TIMER_POLL_MS);
     return () => {
       active = false;
       document.removeEventListener("visibilitychange", readIfVisible);
-      window.removeEventListener("focus", readOnFocus);
+      window.removeEventListener("focus", readNow);
+      window.removeEventListener("online", readNow);
+      window.clearInterval(poll);
     };
   }, [userId, sync, saveCopy, persistTimer, pauseAtFinish, queryClient, queryKey]);
 
@@ -175,15 +182,18 @@ export function useMcatControlCenter() {
       planInstance,
       timer: { get: () => timerRef.current, set: persistTimer },
       now: wallClock,
+      latestPlan: () => queryClient.getQueryData<McatRawData>(queryKey)?.input ?? snapshot,
     });
-  }, [userId, today, snapshot, planInstance, persistTimer]);
+  }, [userId, today, snapshot, planInstance, persistTimer, queryClient, queryKey]);
 
   /** Tells the person what became of a timer's minutes when a new timer replaced it. */
   const announceReplaced = useCallback(
     (replaced: McatReplacedTimer | null) => {
-      if (replaced) toast.info(replacedTimerMessage(replaced, snapshot?.occurrences ?? []));
+      if (!replaced) return;
+      const occurrences = queryClient.getQueryData<McatRawData>(queryKey)?.input.occurrences ?? snapshot?.occurrences ?? [];
+      toast.info(replacedTimerMessage(replaced, occurrences));
     },
-    [snapshot],
+    [queryClient, queryKey, snapshot],
   );
 
   const run = useCallback(
