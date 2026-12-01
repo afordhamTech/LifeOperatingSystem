@@ -155,3 +155,108 @@ describe("MCAT control center schema migration", () => {
     expect(rows[0].column_default).toContain("Foundation Builder");
   });
 });
+
+const BACKFILL_MIGRATION = "20261130110000_mcat_backfill_occurrence_links.sql";
+
+describe("MCAT occurrence link backfill", () => {
+  test("fills mcat_occurrence_id from linked_task_id, keeps existing links, and re-applies", async () => {
+    const a = await t.createUser();
+    const legacyDay = await insertOccurrence(a, 1);
+    const heldDay = await insertOccurrence(a, 2);
+    await t.asAdmin();
+    const task = async (title: string, occurrenceId: string | null) =>
+      (
+        await t.db.query<{ id: string }>(
+          "insert into public.universal_tasks (user_id, title, mcat_occurrence_id) values ($1, $2, $3) returning id",
+          [a, title, occurrenceId],
+        )
+      ).rows[0].id;
+    const legacyTask = await task("Linked only from the plan day", null);
+    const holder = await task("Already holds day 2", heldDay);
+    const stale = await task("Stale link to day 2", null);
+    await t.db.query("update public.mcat_plan_occurrences set linked_task_id = $1 where id = $2", [legacyTask, legacyDay]);
+    await t.db.query("update public.mcat_plan_occurrences set linked_task_id = $1 where id = $2", [stale, heldDay]);
+
+    await applyMigration(t.db, BACKFILL_MIGRATION);
+    await applyMigration(t.db, BACKFILL_MIGRATION);
+
+    const { rows } = await t.db.query<{ id: string; mcat_occurrence_id: string | null }>(
+      "select id, mcat_occurrence_id from public.universal_tasks where user_id = $1",
+      [a],
+    );
+    const linkOf = (id: string) => rows.find((r) => r.id === id)?.mcat_occurrence_id;
+    expect(linkOf(legacyTask)).toBe(legacyDay);
+    expect(linkOf(holder)).toBe(heldDay);
+    expect(linkOf(stale)).toBeNull();
+  });
+});
+
+const RLS_INITPLAN_MIGRATION = "20261201100000_mcat_plan_instances_rls_initplan.sql";
+
+// Mirrors the Supabase performance advisor's auth_rls_initplan lint: a policy
+// that calls auth.uid() outside a scalar subquery re-runs it for every row.
+describe("MCAT RLS policies", () => {
+  test("call auth.uid() once per statement on every MCAT table", async () => {
+    await t.asAdmin();
+    await applyMigration(t.db, RLS_INITPLAN_MIGRATION);
+    const { rows } = await t.db.query<{ policy: string }>(
+      `select tablename || '.' || policyname as policy
+       from pg_policies
+       where schemaname = 'public'
+         and tablename like 'mcat\\_%'
+         and (   (qual ~ 'auth\\.uid\\(\\)' and qual !~* 'select auth\\.uid\\(\\)')
+              or (with_check ~ 'auth\\.uid\\(\\)' and with_check !~* 'select auth\\.uid\\(\\)'))
+       order by 1`,
+    );
+    expect(rows.map((r) => r.policy)).toEqual([]);
+  });
+
+  test("plan instances stay private to their owner", async () => {
+    const a = await t.createUser();
+    const b = await t.createUser();
+    await insertOccurrence(a);
+    await t.asUser(b);
+    const seen = await t.db.query("select id from public.mcat_plan_instances where user_id = $1", [a]);
+    expect(seen.rows).toEqual([]);
+    await expect(
+      t.db.query(
+        `insert into public.mcat_plan_instances
+           (user_id, template_key, phase_name, seed_start_date, seed_end_date, total_planned_minutes, status)
+         values ($1, 'tmpl', 'Phase 0', '2026-06-01', '2026-08-09', 60, 'archived')`,
+        [a],
+      ),
+    ).rejects.toThrow(/row-level security/);
+    await t.asAdmin();
+  });
+});
+
+// Mirrors the Supabase performance advisor's unindexed_foreign_keys lint: a
+// foreign key is covered when some valid index starts with its columns.
+// Scoped to MCAT tables (and keys into them) so older Lifeee tables don't
+// fail this suite.
+describe("MCAT foreign key indexes", () => {
+  test("every foreign key on or into an MCAT table has a covering index", async () => {
+    await t.asAdmin();
+    const { rows } = await t.db.query<{ fkey: string }>(
+      `with fks as (
+         select ct.conname, cl.relname as table_name, ct.conrelid, ct.conkey
+         from pg_constraint ct
+         join pg_class cl on cl.oid = ct.conrelid
+         join pg_class ref on ref.oid = ct.confrelid
+         where ct.contype = 'f'
+           and cl.relnamespace = 'public'::regnamespace
+           and (cl.relname like 'mcat\\_%' or ref.relname like 'mcat\\_%')
+       )
+       select fks.table_name || '.' || fks.conname as fkey
+       from fks
+       where not exists (
+         select 1 from pg_index i
+         where i.indrelid = fks.conrelid
+           and i.indisvalid
+           and (string_to_array(i.indkey::text, ' ')::smallint[])[1:array_length(fks.conkey, 1)] = fks.conkey
+       )
+       order by 1`,
+    );
+    expect(rows.map((r) => r.fkey)).toEqual([]);
+  });
+});

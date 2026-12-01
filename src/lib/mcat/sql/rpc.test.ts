@@ -223,6 +223,63 @@ describe("mcat_start_occurrence", () => {
     expect(tasks[0]).toMatchObject({ source: "mcat_active_study", mcat_occurrence_id: occurrences[0].id });
   });
 
+  test("starting again revives a linked task that was trashed in the Daily OS", async () => {
+    const { userId, occurrences } = await seededUser();
+    const day1 = occurrences[0];
+    const first = await rpc<{ task_id: string }>("mcat_start_occurrence", {
+      p_occurrence_id: day1.id,
+      p_task: taskPayload(),
+    });
+    await adminQuery("update public.universal_tasks set status = 'trashed', deleted_at = now() where id = $1", [
+      first.task_id,
+    ]);
+    await t.asUser(userId);
+    const second = await rpc<{ task_id: string }>("mcat_start_occurrence", {
+      p_occurrence_id: day1.id,
+      p_task: taskPayload(),
+    });
+    expect(second.task_id).toBe(first.task_id);
+    const rows = await adminQuery<{ status: string; deleted_at: string | null }>(
+      "select status, deleted_at::text as deleted_at from public.universal_tasks where id = $1",
+      [first.task_id],
+    );
+    expect(rows).toEqual([{ status: "today", deleted_at: null }]);
+  });
+
+  test("an adopted seed task and a re-started day take the due date the client sends", async () => {
+    const { userId, occurrences } = await seededUser();
+    const legacy = await adminQuery<{ id: string }>(
+      `insert into public.universal_tasks (user_id, title, source, template_key, template_day_index, status, due_date)
+       values ($1, 'Legacy day 1', 'mcat_phase_0_seed', $2, 1, 'scheduled', '2026-05-18T04:00:00Z') returning id`,
+      [userId, TEMPLATE],
+    );
+    const dueOf = async () =>
+      (
+        await adminQuery<{ due: string }>(
+          "select to_char(due_date at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI') as due from public.universal_tasks where id = $1",
+          [legacy[0].id],
+        )
+      )[0].due;
+    await t.asUser(userId);
+    await rpc("mcat_start_occurrence", {
+      p_occurrence_id: occurrences[0].id,
+      p_task: taskPayload({ due_date: "2026-12-01T05:00:00.000Z" }),
+    });
+    expect(await dueOf()).toBe("2026-12-01T05:00");
+    await t.asUser(userId);
+    await rpc("mcat_start_occurrence", {
+      p_occurrence_id: occurrences[0].id,
+      p_task: taskPayload({ due_date: "2026-12-02T05:00:00.000Z" }),
+    });
+    expect(await dueOf()).toBe("2026-12-02T05:00");
+    await t.asUser(userId);
+    await rpc("mcat_start_occurrence", {
+      p_occurrence_id: occurrences[0].id,
+      p_task: taskPayload({ due_date: null }),
+    });
+    expect(await dueOf()).toBe("2026-12-02T05:00");
+  });
+
   test("another user's day is not found and nothing is written", async () => {
     const owner = await seededUser();
     const intruder = await t.createUser();
