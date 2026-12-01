@@ -366,3 +366,31 @@ export async function saveMcatActiveSession(userId: string, session: ActiveMcatS
     .upsert({ user_id: userId, active_session: session }, { onConflict: "user_id" });
   fail(error);
 }
+
+/**
+ * Saves `next` only while the saved timer is still `running`, in the same
+ * running stretch (timer.ts isSameRunningStretch), so a change worked out
+ * from this device's copy without the person acting, such as the pause at a
+ * day's finish, never overwrites a timer changed on another device
+ * meanwhile. Resolves true if it saved.
+ */
+export async function saveMcatActiveSessionIfStillRunning(
+  userId: string,
+  running: ActiveMcatSession,
+  next: ActiveMcatSession,
+): Promise<boolean> {
+  if (!running.isRunning || running.lastResumedAt === null) return false;
+  const update = client()
+    .from("mcat_foundation_states")
+    .update({ active_session: next })
+    .eq("user_id", userId)
+    .eq("active_session->>isRunning", "true")
+    .eq("active_session->>startedAt", String(running.startedAt))
+    .eq("active_session->>lastResumedAt", String(running.lastResumedAt));
+  const sameDay = running.occurrenceId
+    ? update.eq("active_session->>occurrenceId", running.occurrenceId)
+    : update.is("active_session->>occurrenceId", null);
+  const { data, error } = await sameDay.select("user_id");
+  fail(error);
+  return (data ?? []).length > 0;
+}

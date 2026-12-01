@@ -13,8 +13,9 @@ import {
 import { readActiveSessionMirror, writeActiveSessionMirror } from "@/lib/mcat/active-session-mirror";
 import type { McatRawData } from "@/lib/mcat/loader";
 import { isStaleActiveSession, type ActiveMcatSession, type McatSrsRating, type McatTopicStatus } from "@/lib/mcat/foundation";
-import { fetchMcatFoundationMeta, saveMcatActiveSession } from "@/lib/mcat/repository";
-import { staleTimerMessage, timerPausedAtFinish } from "@/lib/mcat/timer";
+import { fetchMcatFoundationMeta, saveMcatActiveSession, saveMcatActiveSessionIfStillRunning } from "@/lib/mcat/repository";
+import { isSameRunningStretch, staleTimerMessage, timerPausedAtFinish } from "@/lib/mcat/timer";
+import { createMcatTimerSync } from "@/lib/mcat/timer-sync";
 import { notifyLifeeeDataChanged } from "@/lib/prompt-context-events";
 
 const wallClock = () => Date.now();
@@ -43,78 +44,115 @@ export function useMcatControlCenter() {
   const queryClient = useQueryClient();
 
   const timerRef = useRef<ActiveMcatSession | null>(activeSession);
-  const changedLocally = useRef(false);
+  // Decides whether a read of the saved timer may replace this page's copy.
+  const [sync] = useState(createMcatTimerSync);
   // The user whose saved timer has been read (or failed to load) since sign-in.
   const [timerSyncedFor, setTimerSyncedFor] = useState<string | null>(null);
 
+  /** Saves this page's copy of the timer; `onFail` runs if the save doesn't go through. */
+  const saveCopy = useCallback(
+    (uid: string, onFail?: () => void) => {
+      const answered = sync.saving();
+      void saveMcatActiveSession(uid, timerRef.current).then(
+        () => answered(true),
+        () => {
+          answered(false);
+          onFail?.();
+        },
+      );
+    },
+    [sync],
+  );
+
   const persistTimer = useCallback(
     (next: ActiveMcatSession | null) => {
-      changedLocally.current = true;
       timerRef.current = next;
       setActiveSession(next);
       writeActiveSessionMirror(next);
-      if (userId) {
-        void saveMcatActiveSession(userId, next).catch(() => {
-          toast.error("The MCAT timer didn't sync. It's still saved on this device.");
-        });
-      }
+      if (userId) saveCopy(userId, () => toast.error("The MCAT timer didn't sync. It's still saved on this device."));
     },
-    [userId],
+    [userId, saveCopy],
   );
 
   // A running timer whose day was finished elsewhere already stops at that
-  // finish (timerStopsAt). Pausing it there makes the stop final on this
-  // device, so a later snapshot without the day can't start the clock again.
-  // Runs when the saved timer arrives and whenever MCAT data loads after that.
-  // It changes only this device's copy: the saved one may already hold a newer
-  // timer from the device that finished the day, and this device's next
-  // action on the timer saves it as usual.
+  // finish (timerStopsAt). Pausing it there makes the stop final, so a later
+  // snapshot without the day can't start the clock again. Runs after each
+  // read of the saved timer and whenever MCAT data loads after the first one.
+  // Nobody acted, so the mirror (shared with other tabs) and Supabase take
+  // the pause only while they still hold this same running timer: another
+  // tab or device may have saved a newer one meanwhile.
   const pauseAtFinish = useCallback(() => {
     const current = timerRef.current;
     const raw = queryClient.getQueryData<McatRawData>(queryKey);
     const paused = current && raw ? timerPausedAtFinish(current, raw.input, wallClock()) : null;
-    if (!paused) return;
+    if (!current || !paused) return;
     timerRef.current = paused;
     setActiveSession(paused);
-    writeActiveSessionMirror(paused);
-  }, [queryClient, queryKey]);
+    if (isSameRunningStretch(readActiveSessionMirror(), current)) writeActiveSessionMirror(paused);
+    if (userId) void saveMcatActiveSessionIfStillRunning(userId, current, paused).catch(() => undefined);
+  }, [queryClient, queryKey, userId]);
 
-  // Supabase is the timer's durable store: on sign-in its value replaces the
-  // local mirror, unless the user already touched the timer meanwhile.
+  // Supabase is the timer's durable store. Its copy replaces this page's when
+  // /mcat opens and whenever the page comes back into view (a tab switch,
+  // window focus, the phone waking), so a page left open picks up a timer
+  // started, finished, logged or discarded on another device or in another
+  // tab before the person acts on an old copy. A change made on this page
+  // that Supabase hasn't confirmed stays instead (timer-sync.ts).
   useEffect(() => {
     if (!userId) return;
     let active = true;
-    changedLocally.current = false;
-    fetchMcatFoundationMeta(userId)
-      .then((meta) => {
-        if (!active) return;
-        setTimerSyncedFor(userId);
-        if (changedLocally.current) {
-          void saveMcatActiveSession(userId, timerRef.current).catch(() => undefined);
+    let reading = false;
+    sync.reset();
+    const read = () => {
+      if (reading) return;
+      reading = true;
+      const outcome = sync.beginRead();
+      fetchMcatFoundationMeta(userId)
+        .then((meta) => {
+          if (!active) return;
+          setTimerSyncedFor(userId);
+          const result = outcome();
+          if (result === "changed-during-read") {
+            // The person changed the timer meanwhile; make sure that copy is saved.
+            saveCopy(userId);
+          } else if (result === "use-saved") {
+            const saved = meta.activeSession;
+            if (saved && !freshTimer(saved)) {
+              // E.g. a timer the retired MCAT page left in May. Clear it
+              // everywhere so no device resumes it, and say so.
+              persistTimer(null);
+              toast.info(staleTimerMessage(saved));
+              return;
+            }
+            timerRef.current = saved;
+            setActiveSession(saved);
+            writeActiveSessionMirror(saved);
+          }
+          // On "unsaved-change" this page's copy stays; its next save goes out as usual.
           pauseAtFinish();
-          return;
-        }
-        const saved = meta.activeSession;
-        if (saved && !freshTimer(saved)) {
-          // E.g. a timer the retired MCAT page left in May. Clear it
-          // everywhere so no device resumes it, and say so.
-          persistTimer(null);
-          toast.info(staleTimerMessage(saved));
-          return;
-        }
-        timerRef.current = saved;
-        setActiveSession(saved);
-        writeActiveSessionMirror(saved);
-        pauseAtFinish();
-      })
-      .catch(() => {
-        // Offline or failed: keep the local mirror.
-        if (active) setTimerSyncedFor(userId);
-      });
+        })
+        .catch(() => {
+          // Offline or failed: keep this page's copy.
+          if (!active) return;
+          setTimerSyncedFor(userId);
+          pauseAtFinish();
+        })
+        .finally(() => {
+          reading = false;
+        });
+    };
+    read();
+    const readIfVisible = () => {
+      if (document.visibilityState === "visible") read();
+    };
+    document.addEventListener("visibilitychange", readIfVisible);
+    window.addEventListener("focus", read);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", readIfVisible);
+      window.removeEventListener("focus", read);
     };
-  }, [userId, persistTimer, pauseAtFinish]);
+  }, [userId, sync, saveCopy, persistTimer, pauseAtFinish]);
 
   // Each MCAT load after the sign-in read (a refetch, the interval, a Daily OS
   // save) may show the timer's day finished elsewhere. Before that read, the
@@ -144,11 +182,15 @@ export function useMcatControlCenter() {
   const announceReplaced = useCallback(
     (replaced: McatReplacedTimer | null) => {
       if (!replaced) return;
-      const day = replaced.finishedDayId ? snapshot?.occurrences.find((o) => o.id === replaced.finishedDayId) : null;
+      const dayId = replaced.finishedDayId ?? replaced.loggedDayId;
+      const day = dayId ? snapshot?.occurrences.find((o) => o.id === dayId) : null;
+      const dayName = day ? `"${day.title}"` : "a finished day";
       toast.info(
         replaced.finishedDayId
-          ? `Your timer for ${day ? `"${day.title}"` : "a finished day"} (${replaced.minutes} min) was replaced. Enter those minutes when you log that day under Needs logging.`
-          : `Your earlier study timer (${replaced.minutes} min) was replaced. If those minutes should count, add them with Log session.`,
+          ? `Your timer for ${dayName} (${replaced.minutes} min) was replaced. Enter those minutes when you log that day under Needs logging.`
+          : replaced.loggedDayId
+            ? `Your timer for ${dayName} (${replaced.minutes} min) was replaced. That day already has its log, so add those minutes with Log session only if they were extra study.`
+            : `Your earlier study timer (${replaced.minutes} min) was replaced. If those minutes should count, add them with Log session.`,
       );
     },
     [snapshot],

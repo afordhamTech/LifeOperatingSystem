@@ -71,6 +71,25 @@ export function timerPausedAtFinish(timer: ActiveMcatSession, plan: PlanDays, no
   return { ...timer, elapsedMs: timerElapsedMs(timer, plan, now), isRunning: false, lastResumedAt: null, pausedAt: now };
 }
 
+/**
+ * Both copies are the same timer in the same running stretch: started
+ * together, on the same day, running since the same resume. A change worked
+ * out from one copy without the person acting (the pause at a day's finish)
+ * may replace only such a copy, never a timer changed elsewhere meanwhile.
+ * saveMcatActiveSessionIfStillRunning applies the same test in Supabase.
+ */
+export function isSameRunningStretch(a: ActiveMcatSession | null, b: ActiveMcatSession | null): boolean {
+  return Boolean(
+    a &&
+      b &&
+      a.isRunning &&
+      b.isRunning &&
+      a.startedAt === b.startedAt &&
+      a.lastResumedAt === b.lastResumedAt &&
+      (a.occurrenceId ?? null) === (b.occurrenceId ?? null),
+  );
+}
+
 /** Says what became of a leftover's minutes when it is dropped on load (see isStaleActiveSession). */
 export function staleTimerMessage(saved: ActiveMcatSession): string {
   const since = new Date(activeSessionLastUsedAt(saved)).toLocaleDateString();

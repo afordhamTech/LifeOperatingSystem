@@ -4,6 +4,7 @@ import { generateMcatPhase0PlanOccurrences } from "./plan";
 import {
   canLogPlanDay,
   isLiveStudyNow,
+  isSameRunningStretch,
   staleTimerMessage,
   timerElapsedMs,
   timerFinishedDay,
@@ -88,6 +89,29 @@ describe("making the stop at a day's finish final (third review)", () => {
   test("a finish time ahead of this device's clock stops the timer at now", () => {
     const occurrences = finished("occ-1", new Date(at(20, 5)).toISOString());
     expect(timerPausedAtFinish(runningOn("occ-1", at(19)), plan(occurrences), at(20))?.elapsedMs).toBe(60 * 60_000);
+  });
+});
+
+describe("which saved copy the automatic pause at a finish may replace (fourth review)", () => {
+  const running = runningOn("occ-1", at(19));
+
+  test("the same timer, running since the same resume", () => {
+    expect(isSameRunningStretch(running, { ...running, topicId: "other-topic" })).toBe(true);
+  });
+
+  test("not a timer paused, resumed, restarted, moved to another day or cleared elsewhere meanwhile", () => {
+    expect(isSameRunningStretch(running, { ...running, isRunning: false, lastResumedAt: null })).toBe(false);
+    expect(isSameRunningStretch(running, { ...running, lastResumedAt: at(19, 30) })).toBe(false);
+    expect(isSameRunningStretch(running, runningOn("occ-1", at(20)))).toBe(false);
+    expect(isSameRunningStretch(running, { ...running, occurrenceId: "occ-2" })).toBe(false);
+    expect(isSameRunningStretch(running, null)).toBe(false);
+    expect(isSameRunningStretch(null, running)).toBe(false);
+  });
+
+  test("a timer on no day matches only a timer on no day", () => {
+    const studyNow = runningOn(null, at(19));
+    expect(isSameRunningStretch(studyNow, { ...studyNow, occurrenceId: undefined })).toBe(true);
+    expect(isSameRunningStretch(studyNow, running)).toBe(false);
   });
 });
 

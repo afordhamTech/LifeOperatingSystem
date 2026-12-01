@@ -55,9 +55,11 @@ export type McatLogPrefill = { occurrenceId: string | null; topicId: string | nu
  * A timer that a new one replaced (Start, or Topic details "Start session"),
  * so the caller can say what became of its minutes. `finishedDayId` is the
  * finished, unlogged day it was kept for: those minutes belong in that day's
- * log. Null when nothing with any minutes was replaced.
+ * log. `loggedDayId` is the finished day it was on when that day already has
+ * its log (from another device, say), which most likely counts these minutes
+ * already. Null when nothing with any minutes was replaced.
  */
-export type McatReplacedTimer = { minutes: number; finishedDayId: string | null };
+export type McatReplacedTimer = { minutes: number; finishedDayId: string | null; loggedDayId: string | null };
 
 export type McatLogSessionInput = {
   topicId: string;
@@ -179,7 +181,10 @@ export function createMcatActions(deps: McatActionDeps) {
     const minutes = Math.round(elapsedOf(current) / 60_000);
     if (minutes < 1) return null;
     const finished = timerFinishedDay(current, snapshot);
-    return { minutes, finishedDayId: finished && canLogAgainst(finished.id) ? finished.id : null };
+    if (!finished) return { minutes, finishedDayId: null, loggedDayId: null };
+    return canLogAgainst(finished.id)
+      ? { minutes, finishedDayId: finished.id, loggedDayId: null }
+      : { minutes, finishedDayId: null, loggedDayId: finished.id };
   };
 
   return {

@@ -81,6 +81,17 @@ describe("other tabs and windows of the app (third review)", () => {
     expect(await nothing).toBeUndefined();
   });
 
+  test("a tab never hears its own MCAT task change again through the channel", async () => {
+    const stop = listenForOtherTabsChanges();
+    const delivered = nextMessage(otherTab);
+    notifyLifeeeDataChanged({ mcatTask: true });
+    // Once another tab has it, a copy for this tab's own listener would have arrived too.
+    expect(await delivered).toEqual({ mcatTask: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events).toHaveLength(1);
+    stop();
+  });
+
   test("an MCAT task change from another tab refetches MCAT here, and isn't sent back", async () => {
     const stop = listenForOtherTabsChanges();
     const echo = nextMessage(otherTab, 100);
