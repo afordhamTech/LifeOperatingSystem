@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ActiveMcatSession } from "./foundation";
 import {
+  MCAT_TIMER_POLL_MS,
   MCAT_TIMER_READ_GIVES_WAY_MS,
   MCAT_TIMER_RELOAD_WAIT_MS,
   createMcatTimerReader,
   createMcatTimerSync,
+  watchMcatTimerReads,
   type McatTimerReadHooks,
+  type McatTimerReadTriggers,
 } from "./timer-sync";
 
 // A page left open on one device reads the saved timer again when it comes
@@ -349,5 +352,93 @@ describe("one read of the saved timer (fifth review)", () => {
     await stuck;
     expect(p.log).toEqual(["fetch", "fetch", "finished"]);
     expect(p.state.timer).toBeNull();
+  });
+});
+
+/** A page's window and document, with listeners a test can fire. */
+function fakeTriggers() {
+  type Listeners = Map<string, Set<() => void>>;
+  const win: Listeners = new Map();
+  const doc: Listeners = new Map();
+  const target = (listeners: Listeners) => ({
+    addEventListener: (type: string, fn: () => void) => {
+      const set = listeners.get(type) ?? new Set<() => void>();
+      set.add(fn);
+      listeners.set(type, set);
+    },
+    removeEventListener: (type: string, fn: () => void) => {
+      listeners.get(type)?.delete(fn);
+    },
+  });
+  const page = {
+    win: {
+      ...target(win),
+      setInterval: (fn: () => void, ms: number) => setInterval(fn, ms),
+      clearInterval: (id: ReturnType<typeof setInterval>) => clearInterval(id),
+    },
+    doc: { ...target(doc), visibilityState: "visible" as DocumentVisibilityState },
+  };
+  return {
+    doc: page.doc,
+    triggers: page as unknown as McatTimerReadTriggers,
+    fire: (on: "win" | "doc", type: string) => (on === "win" ? win : doc).get(type)?.forEach((fn) => fn()),
+    /** Listeners still attached. */
+    listening: () => [...win.values(), ...doc.values()].reduce((n, set) => n + set.size, 0),
+  };
+}
+
+describe("when /mcat reads the saved timer (sixth review)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  test("when it opens, comes back into view or online, and every 30 s while it stays in view", () => {
+    vi.useFakeTimers();
+    const t = fakeTriggers();
+    let reads = 0;
+    const stop = watchMcatTimerReads(() => {
+      reads += 1;
+    }, t.triggers);
+    expect(reads).toBe(1); // opening /mcat
+    t.fire("win", "focus");
+    t.fire("win", "online");
+    t.fire("doc", "visibilitychange");
+    expect(reads).toBe(4);
+    vi.advanceTimersByTime(MCAT_TIMER_POLL_MS - 1);
+    expect(reads).toBe(4);
+    vi.advanceTimersByTime(1); // a laptop window that kept focus all along
+    expect(reads).toBe(5);
+    stop();
+  });
+
+  test("not while the tab is hidden; it reads when it comes back", () => {
+    vi.useFakeTimers();
+    const t = fakeTriggers();
+    let reads = 0;
+    const stop = watchMcatTimerReads(() => {
+      reads += 1;
+    }, t.triggers);
+    t.doc.visibilityState = "hidden";
+    t.fire("doc", "visibilitychange"); // switched to another tab
+    vi.advanceTimersByTime(3 * MCAT_TIMER_POLL_MS);
+    expect(reads).toBe(1);
+    t.doc.visibilityState = "visible";
+    t.fire("doc", "visibilitychange");
+    expect(reads).toBe(2);
+    stop();
+  });
+
+  test("nothing once /mcat closes", () => {
+    vi.useFakeTimers();
+    const t = fakeTriggers();
+    let reads = 0;
+    const stop = watchMcatTimerReads(() => {
+      reads += 1;
+    }, t.triggers);
+    stop();
+    expect(t.listening()).toBe(0);
+    t.fire("win", "focus");
+    t.fire("win", "online");
+    t.fire("doc", "visibilitychange");
+    vi.advanceTimersByTime(2 * MCAT_TIMER_POLL_MS);
+    expect(reads).toBe(1);
   });
 });

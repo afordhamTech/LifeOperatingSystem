@@ -2,7 +2,7 @@
 // (spec §15.6). Supabase's copy wins, so a page left open picks up a timer
 // changed on another device or in another tab, unless this page changed the
 // timer and Supabase hasn't confirmed that yet. Kept out of the hook so the
-// rule and the read itself are testable in node.
+// rule, the read itself and when it runs are testable in node.
 import { isStaleActiveSession, type ActiveMcatSession } from "@/lib/mcat/foundation";
 import { isSameTimerState } from "@/lib/mcat/timer";
 
@@ -156,11 +156,16 @@ export function createMcatTimerReader(sync: McatTimerSync, hooks: McatTimerReadH
           // This same timer changed elsewhere, or no timer: it shows at once,
           // because acting on the old copy would undo the other device's
           // change. The plan days reload alongside. Until they land (about a
-          // second), an action judges the timer against the days from before
-          // the change. That matters only where the other device changed the
-          // timer's day too: Stop & log on a Study now session it just moved
-          // onto a day logs it ad hoc, and Start's toast for a timer whose day
-          // was just marked done there doesn't name that day (spec §15.6).
+          // second), the page judges the timer against the days from before
+          // the change, which matters where the other device changed the
+          // timer's day too. Stop & log on a Study now session it just moved
+          // onto a day logs it ad hoc and takes it off that day. A timer whose
+          // day was just marked done there still acts as a paused session:
+          // Topic details points it at another topic instead of starting a
+          // new timer, and Start's toast says to add its minutes with Log
+          // session, not in that day's log. Waiting wouldn't help: a click
+          // would then act on the old copy, as one before the read answers
+          // does (spec §15.6).
           void hooks.reloadPlan().catch(() => undefined);
         }
       }
@@ -183,5 +188,34 @@ export function createMcatTimerReader(sync: McatTimerSync, hooks: McatTimerReadH
         if (hooks.wanted()) hooks.finished();
       }
     }
+  };
+}
+
+/** Where reads of the saved timer are triggered: the page's window and document (tests pass fakes). */
+export type McatTimerReadTriggers = {
+  win: Pick<Window, "addEventListener" | "removeEventListener" | "setInterval" | "clearInterval">;
+  doc: Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState">;
+};
+
+/**
+ * Calls `read` now, whenever the page comes back into view (a tab switch,
+ * window focus, the phone waking) or back online, and every
+ * MCAT_TIMER_POLL_MS while it stays in view: a window that keeps focus fires
+ * no event when the person comes back from the phone. Returns the cleanup.
+ */
+export function watchMcatTimerReads(read: () => void, { win, doc }: McatTimerReadTriggers): () => void {
+  const readIfVisible = () => {
+    if (doc.visibilityState === "visible") read();
+  };
+  read();
+  doc.addEventListener("visibilitychange", readIfVisible);
+  win.addEventListener("focus", read);
+  win.addEventListener("online", read);
+  const poll = win.setInterval(readIfVisible, MCAT_TIMER_POLL_MS);
+  return () => {
+    doc.removeEventListener("visibilitychange", readIfVisible);
+    win.removeEventListener("focus", read);
+    win.removeEventListener("online", read);
+    win.clearInterval(poll);
   };
 }

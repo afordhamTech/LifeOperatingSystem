@@ -21,7 +21,7 @@ import {
   timerPausedAtFinish,
   type McatReplacedTimer,
 } from "@/lib/mcat/timer";
-import { MCAT_TIMER_POLL_MS, createMcatTimerReader, createMcatTimerSync } from "@/lib/mcat/timer-sync";
+import { createMcatTimerReader, createMcatTimerSync, watchMcatTimerReads } from "@/lib/mcat/timer-sync";
 import { notifyLifeeeDataChanged } from "@/lib/prompt-context-events";
 
 const wallClock = () => Date.now();
@@ -141,23 +141,10 @@ export function useMcatControlCenter() {
         pauseAtFinish();
       },
     });
-    void read();
-    const readIfVisible = () => {
-      if (document.visibilityState === "visible") void read();
-    };
-    const readNow = () => void read();
-    document.addEventListener("visibilitychange", readIfVisible);
-    window.addEventListener("focus", readNow);
-    window.addEventListener("online", readNow);
-    // A window that keeps focus fires no event when the person comes back
-    // from the phone, so a page in view also reads now and then.
-    const poll = window.setInterval(readIfVisible, MCAT_TIMER_POLL_MS);
+    const stopWatching = watchMcatTimerReads(() => void read(), { win: window, doc: document });
     return () => {
       active = false;
-      document.removeEventListener("visibilitychange", readIfVisible);
-      window.removeEventListener("focus", readNow);
-      window.removeEventListener("online", readNow);
-      window.clearInterval(poll);
+      stopWatching();
     };
   }, [userId, sync, saveCopy, persistTimer, pauseAtFinish, queryClient, queryKey]);
 
