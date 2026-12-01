@@ -312,12 +312,15 @@ begin
 
   -- Reused or adopted task becomes today's linked MCAT task. A task trashed
   -- in the Daily OS comes back too: isTrashedTask() also checks deleted_at,
-  -- so leaving it set would hide the day's only task.
+  -- so leaving it set would hide the day's only task. It also takes the due
+  -- date the client sends (today's local midnight for an overdue day), so an
+  -- adopted seed task or a re-started day does not show as overdue.
   update public.universal_tasks
     set status = 'today',
         source = 'mcat_active_study',
         mcat_occurrence_id = p_occurrence_id,
         daily_role = coalesce(daily_role, 'Must Do'),
+        due_date = coalesce(nullif(p_task->>'due_date', '')::timestamptz, due_date),
         completed_at = null,
         archived_at = null,
         deleted_at = null,
