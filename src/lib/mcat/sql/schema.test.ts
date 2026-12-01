@@ -191,6 +191,45 @@ describe("MCAT occurrence link backfill", () => {
   });
 });
 
+const RLS_INITPLAN_MIGRATION = "20261201100000_mcat_plan_instances_rls_initplan.sql";
+
+// Mirrors the Supabase performance advisor's auth_rls_initplan lint: a policy
+// that calls auth.uid() outside a scalar subquery re-runs it for every row.
+describe("MCAT RLS policies", () => {
+  test("call auth.uid() once per statement on every MCAT table", async () => {
+    await t.asAdmin();
+    await applyMigration(t.db, RLS_INITPLAN_MIGRATION);
+    const { rows } = await t.db.query<{ policy: string }>(
+      `select tablename || '.' || policyname as policy
+       from pg_policies
+       where schemaname = 'public'
+         and tablename like 'mcat\\_%'
+         and (   (qual ~ 'auth\\.uid\\(\\)' and qual !~* 'select auth\\.uid\\(\\)')
+              or (with_check ~ 'auth\\.uid\\(\\)' and with_check !~* 'select auth\\.uid\\(\\)'))
+       order by 1`,
+    );
+    expect(rows.map((r) => r.policy)).toEqual([]);
+  });
+
+  test("plan instances stay private to their owner", async () => {
+    const a = await t.createUser();
+    const b = await t.createUser();
+    await insertOccurrence(a);
+    await t.asUser(b);
+    const seen = await t.db.query("select id from public.mcat_plan_instances where user_id = $1", [a]);
+    expect(seen.rows).toEqual([]);
+    await expect(
+      t.db.query(
+        `insert into public.mcat_plan_instances
+           (user_id, template_key, phase_name, seed_start_date, seed_end_date, total_planned_minutes, status)
+         values ($1, 'tmpl', 'Phase 0', '2026-06-01', '2026-08-09', 60, 'archived')`,
+        [a],
+      ),
+    ).rejects.toThrow(/row-level security/);
+    await t.asAdmin();
+  });
+});
+
 // Mirrors the Supabase performance advisor's unindexed_foreign_keys lint: a
 // foreign key is covered when some valid index starts with its columns.
 // Scoped to MCAT tables (and keys into them) so older Lifeee tables don't

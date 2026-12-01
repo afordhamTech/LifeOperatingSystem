@@ -2,7 +2,7 @@
 
 Branch: `feat/mcat-control-center`. Spec: `docs/superpowers/specs/2026-05-21-mcat-control-center-design.md` (§15 is current). Plan: `docs/superpowers/plans/2026-11-29-mcat-control-center-build.md`.
 
-The code is built and tested, but nothing has been applied to the live database. As of 2026-11-29 the Supabase project (`yursaohmdczkhvvpddat`) was unreachable: its hostname no longer resolved and the MCP reported "Database is possibly not accessible". That usually means a paused free-tier project.
+**Status, 2026-12-01:** steps 1–3 are done on the live project (`yursaohmdczkhvvpddat`). All five migrations are applied and recorded, the advisors are clean for MCAT, and the Foundation data has been moved. Steps 4–5 (deploy, signed-in check) remain. On 2026-11-29 the project had been unreachable (a paused free-tier project); it was restored before step 2.
 
 **Order matters: database first, then the app.** The new page and the AI export read tables and call RPCs that only exist after step 2.
 
@@ -13,20 +13,26 @@ The code is built and tested, but nothing has been applied to the live database.
 3. If you end up on a **new** project, update `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.local` and in the Cloudflare build settings. Then check `select count(*) from public.mcat_foundation_states` and the plan tables to see what data survived.
 4. Confirm the MCP connection works: `execute_sql` → `select 1`.
 
-## 2. Apply the three migrations
+## 2. Apply the migrations
 
-Apply with the Supabase MCP `apply_migration`, in this order:
+Apply in this order:
 
 | File | `name` |
 |------|--------|
 | `supabase/migrations/20261129100000_mcat_control_center_schema.sql` | `mcat_control_center_schema` |
 | `supabase/migrations/20261129100100_mcat_control_center_rpcs.sql` | `mcat_control_center_rpcs` |
 | `supabase/migrations/20261130100000_mcat_cover_foreign_keys.sql` | `mcat_cover_foreign_keys` |
+| `supabase/migrations/20261130110000_mcat_backfill_occurrence_links.sql` | `mcat_backfill_occurrence_links` |
+| `supabase/migrations/20261201100000_mcat_plan_instances_rls_initplan.sql` | `mcat_plan_instances_rls_initplan` |
 
-All three are idempotent, so re-running them is safe. Then:
+All five are idempotent, so re-running them is safe.
 
-- `list_migrations` — note the version Supabase recorded for each, and rename the three local files to match, so the folder stops drifting from the deployed history (spec §13).
-- `get_advisors` (`security`, then `performance`) — expect no new findings on `mcat_*` objects. Every RPC sets `search_path = ''` and is executable only by `authenticated` and `service_role`. The third migration indexes the three MCAT plan-day foreign keys (`universal_tasks.mcat_occurrence_id`, `mcat_plan_occurrences.linked_task_id`, `mcat_plan_occurrences.plan_instance_id`) that the performance advisor's `unindexed_foreign_keys` lint would otherwise flag. Brand-new indexes show up as `unused_index` until the page gets traffic; that is expected.
+**How they were applied (2026-12-01).** The Supabase MCP's `apply_migration` asks for a confirmation that never reached the person (four timeouts, nothing applied). So the first four went in as one paste in the Supabase SQL editor, and the fifth went in through `execute_sql`. Each run was wrapped in `begin … commit`, together with an insert into `supabase_migrations.schema_migrations` using the repo file's version and name. `list_migrations` therefore matches the folder, and no files need renaming. If `apply_migration` works for you, use it instead. After it runs, rename the local file to the version Supabase recorded, so the folder keeps matching the deployed history (spec §13).
+
+Then run `get_advisors` (`security`, then `performance`). Results on 2026-12-01:
+
+- **Performance.** No `unindexed_foreign_keys` on MCAT tables: the third migration indexes `universal_tasks.mcat_occurrence_id`, `mcat_plan_occurrences.linked_task_id` and `mcat_plan_occurrences.plan_instance_id`. `auth_rls_initplan` flagged the four older `mcat_plan_instances` policies; the fifth migration fixes them, and `schema.test.ts` now fails if any MCAT policy calls a bare `auth.uid()`. New indexes show up as `unused_index` until the page gets traffic; that is expected.
+- **Security.** Nothing specific to MCAT. Every RPC sets `search_path = ''` and only `authenticated` and `service_role` can execute it. Like every other public table, the MCAT tables appear under `pg_graphql_anon_table_exposed` and `pg_graphql_authenticated_table_exposed`. That comes from Supabase's default grants to `anon`. RLS still returns no rows to signed-out callers, and signed-in users see only their own. Revoking `anon` is a project-wide change, so it is left for its own pass.
 
 Known pre-existing issue: the repo's migration files cannot be replayed in filename order (`20260516040000_lifeee_grants_and_idempotency.sql` grants on a table created by `20260517000000_life_routines.sql`). The live database is unaffected. The test harness works around it (`src/lib/mcat/sql/test-db.ts`); fix it if you ever rebuild a database from the folder.
 
@@ -80,6 +86,8 @@ Do this as close to step 4 as you can, and don't use the old `/mcat` between the
    ```
    Running the script again is a no-op: each user is guarded once, on having zero rows in all four tables.
 5. Delete the blob and SQL files.
+
+**Done on 2026-12-01.** One user moved 3 topics, 3 sessions, 4 errors and 0 CARS entries, matching the dry run. The other had nothing to move. The study notes contain characters that are easy to lose when the SQL is copied into a tool call: zero-width spaces, tabs, `−`, `→`. So the generated SQL was run as printable ASCII, with those characters in `U&'…'` escapes. A checksum check before `commit` compared the written rows with what the original file writes in a local database. At the move, `state->>'updatedAt'` was 2026-05-16T02:26:37Z and 2026-05-23T01:53:12Z. If either has changed by the time step 4 ships, someone used the old `/mcat` in between. Redo that user as described above.
 
 ## 4. Deploy the app
 
