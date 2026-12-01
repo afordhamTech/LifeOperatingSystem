@@ -471,13 +471,13 @@ The running-timer card (start, pause, resume, stop → log with actual minutes, 
 Revised in the pre-promotion review (2026-11-30, with a second pass on 2026-12-01):
 - Mark done pauses the timer and keeps it on the day instead of clearing it, so "log later" (the button, Escape, a reload) keeps the minutes however late the day is logged. **Log results** for a day whose timer is still on it, including a day finished in the Daily OS, opens with the timer's minutes. Logging the day clears the timer.
 - A timer still on a finished day only waits to be logged: the timer card says so and offers **Log results** and discard, not resume or a topic change. If the day was finished elsewhere (the Daily OS, another device) while the timer ran, its clock stops at the day's `completed_at`, so idle time after the finish never counts.
-- Skip, **Nothing to log** and Restart take the timer off its day and stop it, keeping its minutes as a leftover (`detachedFrom`). Stop & log logs a leftover ad hoc.
+- Skip, Reschedule, **Nothing to log** and Restart take the timer off its day and stop it, keeping its minutes as a leftover (`detachedFrom`). Stop & log logs a leftover ad hoc.
 - Start takes over a Study now session started today (on no day, not a leftover), keeping its minutes and topic and resuming it if paused. Any other timer gives way to the new day's timer: one kept for a finished, unlogged day, a leftover, a Study now session from an earlier day, or one on another day (Start moves that day back to available). A toast gives the replaced timer's minutes, and for a finished day says to enter them when logging it.
-- Mark done takes the day's own timer or a Study now session from today, never a leftover, and takes none for a day that already has a session.
+- Mark done takes the day's own timer or a Study now session from today, never a leftover. Neither Start nor Mark done takes a timer for a day that already has a session.
 - Topic details "Start session" points a timer in progress at the topic. A timer waiting on a finished day gives way instead, with the same toast.
 - A timer on no plan day that was started more than 24 hours ago is dropped on load, with a toast, so a leftover from the retired page can't linger. A timer on a plan day is never dropped this way.
 - A plan-day session is dated the local day the day was finished (never later than today), so logging the next morning doesn't break the streak or move the minutes into the wrong week.
-- Stop & log for a day that is already logged or skipped logs ad hoc instead of failing on the one-session-per-day index.
+- Stop & log links the session to the timer's day only while that day is in progress or finished and not yet logged. Otherwise (logged, skipped, moved, or moved back to available by another Start) it logs ad hoc instead of failing on the one-session-per-day index.
 - Saving a Daily OS task linked to a plan day refetches the MCAT query, so its loader reconciles the day right away (§15.4) and the Dashboard, the AI export and `/mcat` move on without a reload.
 
 ### 15.7 Today command states
