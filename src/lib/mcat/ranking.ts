@@ -13,8 +13,15 @@ function compareNullsLast(a: string | null, b: string | null): number {
   return compareText(a, b);
 }
 
+/**
+ * Topics marked "Delay Until Coursework" are left out: the catalog seeds them
+ * with the highest weakness, so ranking them would fill every slot (the AI
+ * export, the "weak-topic review" day, the default topic) with content the
+ * plan defers. The legacy page excluded them the same way.
+ */
 export function rankWeakTopics(topics: McatTopic[], limit: number): McatTopic[] {
-  return [...topics]
+  return topics
+    .filter((topic) => topic.priorityLabel !== "Delay Until Coursework")
     .sort(
       (a, b) =>
         b.weakness - a.weakness ||

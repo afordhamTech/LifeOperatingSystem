@@ -1,12 +1,23 @@
 import { useEffect, useState } from "react";
-import { Pause, Play, Square, X } from "lucide-react";
+import { CheckCircle2, ClipboardCheck, Pause, Play, Square, X } from "lucide-react";
 import { CollapsibleSection } from "@/components/ui-kit";
 import { activeSessionElapsedMs, type ActiveMcatSession, type McatTopic } from "@/lib/mcat/foundation";
 import { formatHms, priorityClass } from "@/lib/mcat/ui-format";
 import { cn } from "@/lib/utils";
 
+/** The finished plan day a timer still waits on (see timerFinishedDay). */
+export type McatTimerFinishedDay = {
+  title: string;
+  /** False once the day has a session (logged on another device). */
+  canLog: boolean;
+  /** When the clock stopped because the day was finished elsewhere; null if it was paused. */
+  stopsAt: number | null;
+};
+
 type Props = {
   activeSession: ActiveMcatSession | null;
+  /** Set when the timer is on a finished day: it only waits to be logged or discarded. */
+  finishedDay?: McatTimerFinishedDay | null;
   topics: McatTopic[];
   defaultTopicId: string | null;
   onStart: (topicId: string) => void;
@@ -15,6 +26,8 @@ type Props = {
   onStop: () => void;
   onCancel: () => void;
   onChangeTopic: (topicId: string) => void;
+  /** Log results for the finished day the timer is on. */
+  onLogFinishedDay?: () => void;
 };
 
 /** The running study timer (spec §3 decision 6, §15.6). */
@@ -22,7 +35,96 @@ export function ActiveSessionCard(props: Props) {
   if (!props.activeSession) {
     return <IdleStartCard key={props.defaultTopicId ?? "none"} topics={props.topics} defaultTopicId={props.defaultTopicId} onStart={props.onStart} />;
   }
+  if (props.finishedDay) {
+    return (
+      <FinishedDayTimerCard
+        activeSession={props.activeSession}
+        finishedDay={props.finishedDay}
+        topics={props.topics}
+        onLog={props.onLogFinishedDay}
+        onLogAdHoc={props.onStop}
+        onCancel={props.onCancel}
+      />
+    );
+  }
   return <RunningSessionCard {...props} activeSession={props.activeSession} />;
+}
+
+/**
+ * A timer kept on a finished day (Mark done, then "log later", or a day
+ * finished in the Daily OS). Its minutes are final, so it offers only Log
+ * results and Discard: resuming it or changing its topic would fold new study
+ * into that day's log. If the day was logged meanwhile (another device), its
+ * minutes can still be logged as a separate session.
+ */
+function FinishedDayTimerCard({
+  activeSession,
+  finishedDay,
+  topics,
+  onLog,
+  onLogAdHoc,
+  onCancel,
+}: {
+  activeSession: ActiveMcatSession;
+  finishedDay: McatTimerFinishedDay;
+  topics: McatTopic[];
+  onLog?: () => void;
+  onLogAdHoc: () => void;
+  onCancel: () => void;
+}) {
+  // A paused timer's minutes are banked; a running one stopped when its day
+  // was finished (stopsAt). Its clock doesn't tick, so no interval here.
+  const [shownAt] = useState(() => Date.now());
+  const elapsed = activeSessionElapsedMs(activeSession, finishedDay.stopsAt ?? shownAt);
+  const topic = topics.find((t) => t.id === activeSession.topicId) ?? null;
+  return (
+    <div className="card-elevated p-5">
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-sky-500/15 text-sky-700 dark:text-sky-300">
+          <CheckCircle2 size={20} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+            {finishedDay.canLog ? "Finished · waiting to be logged" : "Finished · already logged"}
+          </div>
+          <div className="mt-1 text-base font-semibold text-foreground">{finishedDay.title}</div>
+          <div className="mt-1.5 text-xs text-muted-foreground">
+            {topic ? `${topic.title} · ` : ""}
+            {finishedDay.canLog
+              ? "Your timer's minutes are kept for this day's log."
+              : "This day already has a log. Log these minutes as a separate session, or discard them."}
+          </div>
+        </div>
+        <div className="flex flex-col items-end gap-2">
+          <div className="font-mono-data text-3xl font-semibold tabular-nums text-foreground" aria-live="off">
+            {formatHms(elapsed)}
+          </div>
+          <div className="flex items-center gap-2">
+            {finishedDay.canLog && onLog ? (
+              <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={onLog}>
+                <ClipboardCheck size={13} className="mr-1" />
+                Log results
+              </button>
+            ) : (
+              <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={onLogAdHoc}>
+                <Square size={13} className="mr-1" />
+                Log session
+              </button>
+            )}
+            <button
+              type="button"
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-rose-600"
+              onClick={onCancel}
+              aria-label="Discard this timer"
+              title="Discard without logging"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function RunningSessionCard({
@@ -131,9 +233,11 @@ function IdleStartCard({
   defaultTopicId: string | null;
   onStart: (topicId: string) => void;
 }) {
-  const studyable = topics.filter((t) => t.priorityLabel !== "Delay Until Coursework");
-  const [pickerTopicId, setPickerTopicId] = useState(defaultTopicId ?? studyable[0]?.id ?? "");
   const recommended = topics.find((t) => t.id === defaultTopicId) ?? null;
+  // The picker hides "Delay Until Coursework" topics, except the recommended
+  // one: hiding it would show one topic while Study now starts another.
+  const studyable = topics.filter((t) => t.priorityLabel !== "Delay Until Coursework" || t.id === recommended?.id);
+  const [pickerTopicId, setPickerTopicId] = useState(recommended?.id ?? studyable[0]?.id ?? "");
   return (
     <div className="card-elevated p-5">
       <div className="flex flex-wrap items-center gap-4">

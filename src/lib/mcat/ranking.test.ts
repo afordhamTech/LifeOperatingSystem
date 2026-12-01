@@ -21,6 +21,17 @@ describe("deterministic rankings (spec §14.6)", () => {
     expect(rankWeakTopics(getSeedMcatTopics(), 5)).toHaveLength(5);
   });
 
+  test("weak topics leave out 'Delay Until Coursework' topics, even the weakest", () => {
+    const seed = getSeedMcatTopics();
+    const delayed = seed.find((t) => t.priorityLabel === "Delay Until Coursework")!;
+    const topics = seed.map((t) => (t.id === delayed.id ? { ...t, weakness: 10, retestUrgency: 10 } : t));
+    const ranked = rankWeakTopics(topics, 5);
+    expect(ranked.map((t) => t.id)).not.toContain(delayed.id);
+    expect(ranked.every((t) => t.priorityLabel !== "Delay Until Coursework")).toBe(true);
+    // With seed values the delayed topics (weakness 8) used to fill all five slots.
+    expect(rankWeakTopics(seed, 5).every((t) => t.priorityLabel !== "Delay Until Coursework")).toBe(true);
+  });
+
   test("recent errors: unresolved only, date desc, then created_at desc, then id, max 10", () => {
     const errors: McatErrorLog[] = Array.from({ length: 14 }, (_, i) => ({
       id: `e${String(i).padStart(2, "0")}`,

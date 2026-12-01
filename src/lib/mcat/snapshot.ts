@@ -109,6 +109,17 @@ function localDateOf(instant: string | null | undefined): string | null {
   return Number.isNaN(date.getTime()) ? null : toDateKey(date);
 }
 
+/**
+ * The day a plan day's session counts toward: the local day it was finished,
+ * so a day done Sunday and logged Monday still counts for Sunday's streak and
+ * week. A day not finished yet, or a bad timestamp, counts for today; a
+ * finish time in the future (clock skew) never moves it past today.
+ */
+export function planDayStudyDate(occurrence: Pick<McatPlanOccurrence, "completed_at"> | null | undefined, today: string): string {
+  const finished = localDateOf(occurrence?.completed_at);
+  return finished && finished < today ? finished : today;
+}
+
 function needsLog(o: McatPlanOccurrence, logged: Set<string>): boolean {
   return o.status === "completed" && !logged.has(o.id) && !o.logging_dismissed_at;
 }
