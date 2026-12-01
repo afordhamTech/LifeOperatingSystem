@@ -6,6 +6,7 @@
 // reflects real app state instead of stale placeholder text.
 
 import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { supabase } from "@/lib/supabase-client";
 import { toDateKey, getWeekStartDateKey } from "@/lib/date-helpers";
@@ -36,9 +37,15 @@ import {
 } from "@/lib/today-decision-loop";
 import { aggregateExecutionStats } from "@/lib/execution-truth";
 import { buildPlanningSnapshot, summarizePlanningSnapshot } from "@/lib/planning-engine";
-import { getMcatDailyNextMove, loadMcatFoundationState } from "@/lib/mcat-foundation";
+import { MCAT_QUERY_ROOT, useMcatData } from "@/hooks/useMcatData";
+import { buildMcatPromptBlock } from "@/lib/mcat/prompt-export";
 import { calcNutritionStatus } from "@/lib/calculations";
 import type { PromptBuilderContext } from "@/lib/prompt-builders";
+import { LIFEEE_CONTEXT_INVALIDATE_EVENT, isMcatTaskChange } from "@/lib/prompt-context-events";
+
+// Pages announce Lifeee writes with this event (persistence-runner, the MCAT
+// page, and Daily OS task saves), so the context re-fetches without a reload.
+export { LIFEEE_CONTEXT_INVALIDATE_EVENT };
 
 function dedupeById(tasks: Task[]): Task[] {
   const seen = new Set<string>();
@@ -51,39 +58,49 @@ function dedupeById(tasks: Task[]): Task[] {
   return result;
 }
 
-// Event name dispatched by pages after they write Lifeee data, so the
-// canonical prompt context can re-fetch and stay fresh without a reload.
-export const LIFEEE_CONTEXT_INVALIDATE_EVENT = "lifeee:prompt-context-invalidate";
-
-export function invalidateCanonicalPromptContext() {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event(LIFEEE_CONTEXT_INVALIDATE_EVENT));
-}
+const EMPTY_CONTEXT: PromptBuilderContext = {};
 
 export function useCanonicalPromptContext(): PromptBuilderContext {
   const { hasSupabaseConfig, userId } = useSupabaseSession();
-  const [context, setContext] = useState<PromptBuilderContext>({});
+  // Same query and snapshot as the MCAT page, so the export can't disagree
+  // with it (spec §5.4). Mounted on every route, so no refetch on focus.
+  const mcat = useMcatData({ refetchOnWindowFocus: false });
+  const mcatSummary = useMemo(
+    () => buildMcatPromptBlock({ snapshot: mcat.snapshot, status: mcat.status, failedQueries: mcat.failedQueries }),
+    [mcat.snapshot, mcat.status, mcat.failedQueries],
+  );
+  // Keyed by user so a previous account's context is never shown.
+  const [loaded, setLoaded] = useState<{ userId: string; context: PromptBuilderContext } | null>(
+    null,
+  );
+  const enabled = Boolean(hasSupabaseConfig && userId && supabase);
   const [reloadKey, setReloadKey] = useState(0);
 
   const today = useMemo(() => toDateKey(), []);
   const weekStart = useMemo(() => getWeekStartDateKey(new Date()), []);
 
+  const queryClient = useQueryClient();
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handler = () => setReloadKey((k) => k + 1);
+    const handler = (event: Event) => {
+      setReloadKey((k) => k + 1);
+      // An MCAT plan day's task changed in the Daily OS (say, finished):
+      // refetch so the loader reconciles the day now, and the Dashboard line,
+      // this export and /mcat update without a reload. A fetch already in
+      // flight may have read the task before the write, so it is replaced.
+      if (isMcatTaskChange(event)) void queryClient.invalidateQueries({ queryKey: [MCAT_QUERY_ROOT] });
+    };
     window.addEventListener(LIFEEE_CONTEXT_INVALIDATE_EVENT, handler);
     return () => window.removeEventListener(LIFEEE_CONTEXT_INVALIDATE_EVENT, handler);
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     let active = true;
 
-    if (!hasSupabaseConfig || !userId || !supabase) {
-      setContext({});
-      return;
-    }
+    if (!enabled || !userId || !supabase) return;
 
     const client = supabase;
+    const loadUserId = userId;
 
     const load = async () => {
       const safe = async <T,>(promise: Promise<T>, fallback: T): Promise<T> => {
@@ -147,8 +164,6 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
           sleepRow?.wake_energy ??
           5,
       );
-      const sleepReadiness = Number(sleepRow?.sleep_readiness ?? 0);
-      const academicRisk = Math.min(10, academicTasks.length);
 
       // ── Tasks ───────────────────────────────────────────────────────────
       const smartViews = buildTaskSmartViews(tasks, { today, currentEnergy });
@@ -219,15 +234,7 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
           ? `Canonical Academic tasks: ${academicTaskRows.map((task) => `${task.task_code} ${task.title}`).join("; ")}`
           : undefined;
 
-      // ── MCAT ────────────────────────────────────────────────────────────
-      let mcatSummary: string | undefined;
-      try {
-        const mcatState = loadMcatFoundationState();
-        const move = getMcatDailyNextMove(mcatState, { academicRisk, sleepReadiness });
-        mcatSummary = `${move.title} — ${move.detail} (topic: ${move.topic})`;
-      } catch {
-        mcatSummary = undefined;
-      }
+      // MCAT comes from the shared control-center snapshot below (spec §5.4).
 
       // ── Workout ─────────────────────────────────────────────────────────
       const workoutSummary = workoutRow
@@ -333,7 +340,6 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
         planningSummary,
         sleepSummary,
         academicsSummary,
-        mcatSummary,
         workoutSummary,
         nutritionSummary,
         weeklyReviewSummary,
@@ -346,7 +352,7 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
         depthLearningSummary,
       };
 
-      setContext(next);
+      setLoaded({ userId: loadUserId, context: next });
     };
 
     void load();
@@ -354,7 +360,8 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
     return () => {
       active = false;
     };
-  }, [hasSupabaseConfig, today, userId, weekStart, reloadKey]);
+  }, [enabled, today, userId, weekStart, reloadKey]);
 
-  return context;
+  const base = enabled && loaded && loaded.userId === userId ? loaded.context : EMPTY_CONTEXT;
+  return useMemo(() => (mcatSummary === undefined ? base : { ...base, mcatSummary }), [base, mcatSummary]);
 }

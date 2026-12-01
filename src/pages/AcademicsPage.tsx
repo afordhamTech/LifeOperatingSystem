@@ -14,7 +14,7 @@ import type { AcademicTaskRow } from "@/lib/supabase-types";
 import { calculateAcademicPriorityScore } from "@/lib/life-scoring";
 import { toDateKey } from "@/lib/date-helpers";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
-import { getStatusColor } from "@/components/StatusRing";
+import { getStatusColor } from "@/lib/status-colors";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { runSupabasePersistence } from "@/lib/persistence-runner";
 import {

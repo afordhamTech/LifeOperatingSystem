@@ -97,6 +97,8 @@ export type Task = {
   linked_anchor_id?: string | null;
   routine_instance_id?: string | null;
   routine_occurrence_index?: number | null;
+  // Durable link to the MCAT plan day this task materializes (spec §7).
+  mcat_occurrence_id?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -314,6 +316,7 @@ export function normalizeTask(raw: Partial<Task>, index = 0): Task {
     linked_anchor_id: raw.linked_anchor_id ?? null,
     routine_instance_id: raw.routine_instance_id ?? null,
     routine_occurrence_index: normalizeNullableNumber(raw.routine_occurrence_index),
+    mcat_occurrence_id: raw.mcat_occurrence_id ?? null,
     created_at: createdAt,
     updated_at: raw.updated_at ?? now,
   };
@@ -395,6 +398,7 @@ export function createTask(partial: Partial<Task> & { title: string }): Task {
     linked_anchor_id: partial.linked_anchor_id ?? null,
     routine_instance_id: partial.routine_instance_id ?? null,
     routine_occurrence_index: partial.routine_occurrence_index ?? null,
+    mcat_occurrence_id: partial.mcat_occurrence_id ?? null,
     created_at: partial.created_at ?? now,
     updated_at: partial.updated_at ?? now,
   });

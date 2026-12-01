@@ -38,36 +38,54 @@ export default function WeeklyExecutionStats({
 
   const loggedIn = hasSupabaseConfig && Boolean(userId);
 
-  const load = useCallback(async () => {
-    if (!userId) return;
+  const fetchWeek = useCallback(async () => {
+    if (!userId) return null;
     const [blockRows, shutdownRows, planRows] = await Promise.all([
       fetchTimeBlocks(userId, weekStart, weekEnd),
       fetchDailyShutdowns(userId, weekStart, weekEnd),
       fetchDailyPlans(userId, weekStart, weekEnd),
     ]);
-    setBlocks(blockRows);
-    setShutdowns(shutdownRows);
-    setPlans(planRows);
+    return { blockRows, shutdownRows, planRows };
   }, [userId, weekStart, weekEnd]);
 
+  // Load status is derived from which load key last finished, so the effect
+  // only sets state from async callbacks (no synchronous setState in effects).
+  const loadKey = `${userId ?? ""}|${weekStart}|${weekEnd}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+
   useEffect(() => {
+    if (!loggedIn) return;
     let active = true;
-    if (!loggedIn) {
-      setStatus(hasSupabaseConfig ? "waiting" : "local");
-      return;
-    }
-    setStatus("loading");
-    load()
-      .then(() => active && setStatus("saved"))
+    fetchWeek()
+      .then((week) => {
+        if (!active) return;
+        if (week) {
+          setBlocks(week.blockRows);
+          setShutdowns(week.shutdownRows);
+          setPlans(week.planRows);
+        }
+        setLoadedKey(loadKey);
+        setError(null);
+        setStatus("saved");
+      })
       .catch((err: unknown) => {
         if (!active) return;
+        setLoadedKey(loadKey);
         setError(err instanceof Error ? err.message : "Failed to load execution stats.");
         setStatus("error");
       });
     return () => {
       active = false;
     };
-  }, [hasSupabaseConfig, load, loggedIn]);
+  }, [fetchWeek, loadKey, loggedIn]);
+
+  const displayStatus: LifeeeSyncStatus = !loggedIn
+    ? hasSupabaseConfig
+      ? "waiting"
+      : "local"
+    : loadedKey !== loadKey
+      ? "loading"
+      : status;
 
   const stats = useMemo(() => aggregateExecutionStats(blocks), [blocks]);
   const shutdownCount = useMemo(
@@ -128,7 +146,7 @@ export default function WeeklyExecutionStats({
           Execution summary — this week
         </h2>
         <div className="flex items-center gap-2">
-          <SyncBadge status={status} />
+          <SyncBadge status={displayStatus} />
           <Button size="sm" onClick={save} disabled={!loggedIn}>
             Save execution stats
           </Button>

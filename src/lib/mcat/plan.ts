@@ -4,7 +4,8 @@ import {
   MCAT_PHASE_0_TEMPLATE_KEY,
   getMcatPhase0TaskForDate,
   generateMcatPhase0Tasks,
-} from "@/lib/mcat-phase-0-template";
+} from "@/lib/mcat/phase-0-template";
+import { toDateKey } from "@/lib/date-helpers";
 import { completeTask, makeTask, updateTask, type Task } from "@/lib/task-system";
 
 export const MCAT_COMMITTED_STUDY_SOURCE = "mcat_committed_study";
@@ -40,6 +41,8 @@ export type McatPlanOccurrence = {
   skipped_at?: string | null;
   skipped_reason?: string | null;
   moved_from_date?: string | null;
+  // Set when the user cleared a completed day with nothing to log (spec §15.3).
+  logging_dismissed_at?: string | null;
   linked_task_id: string | null;
   generated_from: Record<string, unknown>;
   created_at?: string;
@@ -134,6 +137,7 @@ export function normalizeMcatPlanOccurrence(
     skipped_at: raw.skipped_at ?? null,
     skipped_reason: raw.skipped_reason ?? null,
     moved_from_date: raw.moved_from_date ?? null,
+    logging_dismissed_at: raw.logging_dismissed_at ?? null,
     linked_task_id: raw.linked_task_id ?? null,
     generated_from: generatedFrom,
     created_at: raw.created_at,
@@ -190,7 +194,7 @@ export function summarizeMcatPlanOccurrenceStatus(
     }
   }
   const unique = [...uniqueByDay.values()];
-  const today = options.today ?? new Date().toISOString().slice(0, 10);
+  const today = options.today ?? toDateKey();
   const todayOccurrence =
     unique.find((occurrence) => occurrence.planned_date === today) ??
     unique.find((occurrence) => occurrence.status === "planned") ??
@@ -253,7 +257,7 @@ function commitStatusForDate(plannedDate: string, today: string) {
   return plannedDate <= today ? "today" : "scheduled";
 }
 
-function successConditionForLearningType(learningType: string, topic: string | null) {
+export function successConditionForLearningType(learningType: string, topic: string | null) {
   const normalized = learningType.toLowerCase();
   if (normalized.includes("cars")) {
     return "Finish one passage, identify the miss type, and log the result.";
@@ -303,7 +307,7 @@ function buildTaskFromOccurrence(
     source?: typeof MCAT_COMMITTED_STUDY_SOURCE | typeof MCAT_ACTIVE_STUDY_SOURCE;
   } = {},
 ): Task {
-  const today = options.today ?? new Date().toISOString().slice(0, 10);
+  const today = options.today ?? toDateKey();
   const source = options.source ?? MCAT_COMMITTED_STUDY_SOURCE;
   const seedStartDate = textMeta(occurrence.generated_from.seed_start_date);
   const templateTask = seedStartDate
@@ -365,7 +369,7 @@ export function commitMcatPlanOccurrenceToTask(
       template_week_index: occurrence.template_week_index,
       template_phase: existing.template_phase ?? MCAT_PHASE_0_TEMPLATE.phase_name,
       due_date: existing.due_date ?? occurrence.planned_date,
-      status: commitStatusForDate(occurrence.planned_date, options.today ?? new Date().toISOString().slice(0, 10)),
+      status: commitStatusForDate(occurrence.planned_date, options.today ?? toDateKey()),
       daily_role: existing.daily_role ?? "Must Do",
       generated_from: committedGeneratedFrom(occurrence, wasOldSeed ? existing.source : null),
     });
@@ -563,7 +567,9 @@ export function moveMcatPlanOccurrenceQueue(input: {
   if (!occurrence) throw new Error("MCAT occurrence not found");
   const movedOccurrence: McatPlanOccurrence = {
     ...normalizeMcatPlanOccurrence(occurrence),
-    status: "moved",
+    // Rescheduling keeps the day actionable so overdue detection still
+    // applies on the new date (spec §14.1).
+    status: "planned",
     moved_from_date: occurrence.moved_from_date ?? occurrence.planned_date,
     planned_date: input.plannedDate,
   };
@@ -575,7 +581,7 @@ export function moveMcatPlanOccurrenceQueue(input: {
 
 export function pickTodayMcatOccurrence(
   occurrences: McatPlanOccurrence[],
-  today = new Date().toISOString().slice(0, 10),
+  today = toDateKey(),
 ) {
   const current = getCurrentMcatQueueOccurrence(occurrences);
   if (current) return current;

@@ -25,5 +25,23 @@ export default defineConfig([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+    rules: {
+      // Context modules export their hook (and the tRPC client) next to the
+      // provider component; that is the intended pattern here.
+      'react-refresh/only-export-components': [
+        'error',
+        {
+          allowConstantExport: true,
+          allowExportNames: ['useSharedPromptContext', 'usePushPromptContext', 'useUIMode', 'trpc'],
+        },
+      ],
+    },
+  },
+  {
+    // Vendored shadcn/ui primitives export variants alongside components.
+    files: ['src/components/ui/**/*.{ts,tsx}'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+    },
   },
 ])

@@ -20,8 +20,10 @@ import {
   Wrench,
 } from "lucide-react";
 import DailyLogPanel from "@/components/DailyLogPanel";
-import { DailyOpModeChip, deriveDailyOpMode } from "@/components/DailyOpModeChip";
-import StatusRing, { getStatusColor } from "@/components/StatusRing";
+import { DailyOpModeChip } from "@/components/DailyOpModeChip";
+import { deriveDailyOpMode } from "@/lib/daily-op-mode";
+import StatusRing from "@/components/StatusRing";
+import { getStatusColor } from "@/lib/status-colors";
 import { SyncBadge } from "@/components/SyncBadge";
 import DecisionLogCard from "@/components/DecisionLogCard";
 import DecisionsDueReviewPanel from "@/components/DecisionsDueReviewPanel";
@@ -43,7 +45,9 @@ import type {
 import { calcNutritionStatus } from "@/lib/calculations";
 import { calculateWeeklyLifeScore } from "@/lib/life-scoring";
 import { toDateKey } from "@/lib/date-helpers";
-import { getMcatDailyNextMove, loadMcatFoundationState } from "@/lib/mcat-foundation";
+import { useMcatData } from "@/hooks/useMcatData";
+import { getMcatDashboardMove } from "@/lib/mcat/dashboard-move";
+import { MCAT_CONTEXT_UNAVAILABLE } from "@/lib/mcat/prompt-export";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { Link } from "react-router";
 import {
@@ -591,7 +595,7 @@ export default function Dashboard() {
       sleepReadiness: sleepScore || 6,
       academicPressure: academicScore || 5,
       workoutReadiness: workoutScore || 6,
-      mcatNextMove: mcatNextMove?.title ?? "(see MCAT page)",
+      mcatNextMove: mcatLoaded ? mcatNextMove.title : "(see MCAT page)",
     });
     try {
       await navigator.clipboard.writeText(text);
@@ -607,14 +611,16 @@ export default function Dashboard() {
     setTimeout(() => setCalendarPromptCopied(false), 2000);
   };
 
+  // The MCAT line mirrors the MCAT page's snapshot (sleep and academic load
+  // can still override it), instead of the retired localStorage blob.
+  const mcatData = useMcatData({ refetchOnWindowFocus: false });
   const mcatNextMove = useMemo(
     () =>
-      getMcatDailyNextMove(loadMcatFoundationState(), {
-        academicRisk: academicScore,
-        sleepReadiness: sleepScore,
-      }),
-    [academicScore, sleepScore],
+      getMcatDashboardMove(mcatData.snapshot, { academicRisk: academicScore, sleepReadiness: sleepScore }, mcatData.status),
+    [mcatData.snapshot, mcatData.status, academicScore, sleepScore],
   );
+  // Only describe MCAT to the AI once its data has loaded (spec §14.7).
+  const mcatLoaded = mcatData.snapshot !== null || (mcatData.status !== "loading" && mcatData.status !== "error");
 
   const handleTaskCreated = (created: Task) => {
     setTaskList((prev) => {
@@ -787,7 +793,12 @@ export default function Dashboard() {
         topTask != null
           ? `Top academic: ${topTask.task_name} (${topTask.class_name}) · priority ${Number(topTask.priority_score ?? 0).toFixed(1)}`
           : undefined,
-      mcatSummary: `${mcatNextMove.title} — ${mcatNextMove.detail}`,
+      mcatSummary:
+        mcatData.status === "error" && !mcatData.snapshot
+          ? MCAT_CONTEXT_UNAVAILABLE
+          : mcatLoaded
+            ? `${mcatNextMove.title} — ${mcatNextMove.detail}`
+            : undefined,
       workoutSummary: state.workoutToday
         ? `${state.workoutToday.workout_type} · ${Number(state.workoutToday.duration_minutes ?? 0)} min`
         : undefined,
@@ -829,6 +840,9 @@ export default function Dashboard() {
     decisionPatternSummary,
     weeklyBottleneckSummary,
     mcatNextMove,
+    mcatLoaded,
+    mcatData.status,
+    mcatData.snapshot,
     nutritionChecks,
     operatingMode,
     planNotes,
