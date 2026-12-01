@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { readActiveSessionMirror, writeActiveSessionMirror } from "./active-session-mirror";
+import { isStaleActiveSession, STALE_ACTIVE_SESSION_MS } from "./foundation";
 
 function memoryStorage() {
   const map = new Map<string, string>();
@@ -39,5 +40,21 @@ describe("running-timer mirror (spec §3 decision 6)", () => {
   test("no storage available is a no-op", () => {
     expect(readActiveSessionMirror(null)).toBeNull();
     expect(() => writeActiveSessionMirror(running, null)).not.toThrow();
+  });
+});
+
+describe("stale timers (pre-promotion review)", () => {
+  const at = Date.UTC(2026, 10, 30, 23);
+  test("a timer started more than a day ago is stale, running or paused", () => {
+    // The live leftover: a paused timer the retired page saved on 2026-05-07.
+    const may = { topicId: "t", elapsedMs: 120, isRunning: false, lastResumedAt: 1778169547467, startedAt: 1778169547467, occurrenceId: null };
+    expect(isStaleActiveSession(may, at)).toBe(true);
+    expect(isStaleActiveSession({ ...may, isRunning: true }, at)).toBe(true);
+  });
+
+  test("a timer from today, or from late last night, is not", () => {
+    const recent = { ...running, startedAt: at - STALE_ACTIVE_SESSION_MS + 60_000 };
+    expect(isStaleActiveSession(recent, at)).toBe(false);
+    expect(isStaleActiveSession({ ...running, startedAt: at - 3 * 60 * 60_000 }, at)).toBe(false);
   });
 });

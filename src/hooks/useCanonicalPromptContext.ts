@@ -6,6 +6,7 @@
 // reflects real app state instead of stale placeholder text.
 
 import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { supabase } from "@/lib/supabase-client";
 import { toDateKey, getWeekStartDateKey } from "@/lib/date-helpers";
@@ -36,7 +37,7 @@ import {
 } from "@/lib/today-decision-loop";
 import { aggregateExecutionStats } from "@/lib/execution-truth";
 import { buildPlanningSnapshot, summarizePlanningSnapshot } from "@/lib/planning-engine";
-import { useMcatData } from "@/hooks/useMcatData";
+import { MCAT_QUERY_ROOT, useMcatData } from "@/hooks/useMcatData";
 import { buildMcatPromptBlock } from "@/lib/mcat/prompt-export";
 import { calcNutritionStatus } from "@/lib/calculations";
 import type { PromptBuilderContext } from "@/lib/prompt-builders";
@@ -56,9 +57,13 @@ function dedupeById(tasks: Task[]): Task[] {
 // canonical prompt context can re-fetch and stay fresh without a reload.
 export const LIFEEE_CONTEXT_INVALIDATE_EVENT = "lifeee:prompt-context-invalidate";
 
-export function invalidateCanonicalPromptContext() {
+/**
+ * `mcatFresh`: the caller just refetched the MCAT query itself (the MCAT
+ * page's own mutations), so only the Lifeee context needs to reload.
+ */
+export function invalidateCanonicalPromptContext(options: { mcatFresh?: boolean } = {}) {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event(LIFEEE_CONTEXT_INVALIDATE_EVENT));
+  window.dispatchEvent(new CustomEvent(LIFEEE_CONTEXT_INVALIDATE_EVENT, { detail: { mcatFresh: Boolean(options.mcatFresh) } }));
 }
 
 const EMPTY_CONTEXT: PromptBuilderContext = {};
@@ -82,12 +87,21 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
   const today = useMemo(() => toDateKey(), []);
   const weekStart = useMemo(() => getWeekStartDateKey(new Date()), []);
 
+  const queryClient = useQueryClient();
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handler = () => setReloadKey((k) => k + 1);
+    const handler = (event: Event) => {
+      setReloadKey((k) => k + 1);
+      // A Daily OS write can finish an MCAT plan day's task; refetch so the
+      // loader reconciles it and the Dashboard line and this export update
+      // now, not after the next page visit. One request at a time.
+      if (!(event instanceof CustomEvent && event.detail?.mcatFresh)) {
+        void queryClient.invalidateQueries({ queryKey: [MCAT_QUERY_ROOT] }, { cancelRefetch: false });
+      }
+    };
     window.addEventListener(LIFEEE_CONTEXT_INVALIDATE_EVENT, handler);
     return () => window.removeEventListener(LIFEEE_CONTEXT_INVALIDATE_EVENT, handler);
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     let active = true;

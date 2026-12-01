@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ConfidenceField, NumberField } from "@/components/mcat/primitives";
 import type { McatLogSessionInput } from "@/lib/mcat/actions";
 import { CARS_ERROR_TYPES, MCAT_ERROR_TYPES, isCarsTopic, type McatTopic } from "@/lib/mcat/foundation";
+import { formatDayLabel } from "@/lib/mcat/ui-format";
 import { cn } from "@/lib/utils";
 
 export type McatLogRequest = {
@@ -13,6 +14,11 @@ export type McatLogRequest = {
   minutes: number;
   source: "timer" | "plan" | "manual";
   planTitle?: string | null;
+  /** The minutes came from the day's timer rather than the plan estimate. */
+  minutesFromTimer?: boolean;
+  /** A plan-day session counts toward the day it was finished. */
+  studyDate?: string;
+  today?: string;
 };
 
 /** Log a study session (spec §9 #8). A plan-day log links the session to the day. */
@@ -68,11 +74,14 @@ function LogSessionForm({
 
   const topic = topics.find((t) => t.id === topicId) ?? null;
   const choices: readonly string[] = isCarsTopic(topic) ? CARS_ERROR_TYPES : MCAT_ERROR_TYPES;
+  const finishedEarlier = Boolean(request.studyDate && request.today && request.studyDate < request.today);
   const description =
     request.source === "timer"
       ? `Pre-filled from your ${request.minutes}-minute timer.`
       : request.source === "plan"
-        ? `Results for ${request.planTitle ?? "this plan day"}. Logging it updates the topic and your stats.`
+        ? `Results for ${request.planTitle ?? "this plan day"}${finishedEarlier ? `, finished ${formatDayLabel(request.studyDate as string)}. It counts toward that day` : ""}.` +
+          (request.minutesFromTimer ? ` Minutes are from your timer.` : "") +
+          " Logging it updates the topic and your stats."
         : "Capture the session so the queue can recalibrate.";
 
   const submit = async () => {

@@ -131,9 +131,11 @@ function IdleStartCard({
   defaultTopicId: string | null;
   onStart: (topicId: string) => void;
 }) {
-  const studyable = topics.filter((t) => t.priorityLabel !== "Delay Until Coursework");
-  const [pickerTopicId, setPickerTopicId] = useState(defaultTopicId ?? studyable[0]?.id ?? "");
   const recommended = topics.find((t) => t.id === defaultTopicId) ?? null;
+  // The picker hides "Delay Until Coursework" topics, except the recommended
+  // one: hiding it would show one topic while Study now starts another.
+  const studyable = topics.filter((t) => t.priorityLabel !== "Delay Until Coursework" || t.id === recommended?.id);
+  const [pickerTopicId, setPickerTopicId] = useState(recommended?.id ?? studyable[0]?.id ?? "");
   return (
     <div className="card-elevated p-5">
       <div className="flex flex-wrap items-center gap-4">

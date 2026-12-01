@@ -20,8 +20,10 @@ import { TopicDetailDialog } from "@/components/mcat/TopicDetailDialog";
 import { TopicsTab } from "@/components/mcat/TopicsTab";
 import { WeeklyProgressCard } from "@/components/mcat/WeeklyProgressCard";
 import type { UseMcatControlCenter } from "@/hooks/useMcatControlCenter";
+import type { McatLogPrefill } from "@/lib/mcat/actions";
 import { getMcatInsights } from "@/lib/mcat/insights";
 import type { McatPlanOccurrence } from "@/lib/mcat/plan";
+import { planDayStudyDate } from "@/lib/mcat/snapshot";
 import { topicIdForOccurrence } from "@/lib/mcat/topic-map";
 import type { McatControlCenterSnapshot, McatControlCenterStatus } from "@/lib/mcat/types";
 import { cn } from "@/lib/utils";
@@ -122,8 +124,22 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
     }
   };
 
-  const logPlanDay = (o: McatPlanOccurrence, minutes = o.estimated_minutes, topicId: string | null = null) =>
-    setLogRequest({ occurrenceId: o.id, topicId: topicId ?? topicFor(o), minutes, source: "plan", planTitle: o.title });
+  // A timer still on this day holds the real minutes (for example after "log
+  // later", or when the day was finished in the Daily OS), so use it rather
+  // than the plan estimate. Stopping it pauses it; logging the day clears it.
+  const logPlanDay = (o: McatPlanOccurrence, prefill: McatLogPrefill | null = null) => {
+    const timed = prefill ?? (mcat.activeSession?.occurrenceId === o.id ? mcat.stopTimer() : null);
+    setLogRequest({
+      occurrenceId: o.id,
+      topicId: timed?.topicId ?? topicFor(o),
+      minutes: timed?.minutes ?? o.estimated_minutes,
+      minutesFromTimer: Boolean(timed),
+      source: "plan",
+      planTitle: o.title,
+      studyDate: planDayStudyDate(o, snapshot.asOfDate),
+      today: snapshot.asOfDate,
+    });
+  };
 
   const onPrimary = () => {
     if (command.state === "unseeded") return void act("command", mcat.seedPlan);
@@ -137,7 +153,7 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
         const prefill = await mcat.markDone(occurrence.id);
         // A timed day goes straight to logging with the real minutes (spec §15.6).
         // Keep the topic the timer was on; the user may have switched it.
-        if (prefill) logPlanDay(occurrence, prefill.minutes, prefill.topicId);
+        if (prefill) logPlanDay(occurrence, prefill);
       });
     }
     if (command.state === "completed_needs_logging") logPlanDay(occurrence);
@@ -337,9 +353,13 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
         topicId={topicDetailId}
         snapshot={snapshot}
         onClose={() => setTopicDetailId(null)}
+        timerActive={Boolean(mcat.activeSession)}
         onStartSession={(topicId) => {
           setTopicDetailId(null);
-          mcat.startTimer(topicId, null);
+          // Never replace a running timer here: that would drop its minutes
+          // and its plan-day link. Point it at this topic instead.
+          if (mcat.activeSession) mcat.setTimerTopic(topicId);
+          else mcat.startTimer(topicId, null);
         }}
         onReview={(topicId, rating) => void act(topicId, () => mcat.reviewTopic(topicId, rating))}
         onSetStatus={(topicId, status) => void act(topicId, () => mcat.setTopicStatus(topicId, status))}

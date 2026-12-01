@@ -181,6 +181,18 @@ export function activeSessionElapsedMs(session: ActiveMcatSession, now = Date.no
   return session.elapsedMs + Math.max(0, now - session.lastResumedAt);
 }
 
+/** A study timer older than this is a leftover, not a session in progress. */
+export const STALE_ACTIVE_SESSION_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * True for a timer started more than a day ago, such as one the retired MCAT
+ * page left behind. Its minutes can't be attributed to anything, and keeping
+ * it would block the day-linked timer that Start creates.
+ */
+export function isStaleActiveSession(session: ActiveMcatSession, now = Date.now()): boolean {
+  return now - session.startedAt > STALE_ACTIVE_SESSION_MS;
+}
+
 const STUDY_NOW = new Set([
   "Acid base chemistry",
   "Buffers",

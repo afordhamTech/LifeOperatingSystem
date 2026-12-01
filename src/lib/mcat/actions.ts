@@ -29,6 +29,7 @@ import {
   upsertMcatTopicProgress,
 } from "@/lib/mcat/repository";
 import { buildSeedPayload, seedStartFor } from "@/lib/mcat/seed";
+import { planDayStudyDate } from "@/lib/mcat/snapshot";
 import { topicIdForOccurrence } from "@/lib/mcat/topic-map";
 import type { McatControlCenterSnapshot, McatPlanInstance } from "@/lib/mcat/types";
 
@@ -113,13 +114,25 @@ export function createMcatActions(deps: McatActionDeps) {
     timer.set({ ...current, isRunning: true, lastResumedAt: deps.now() });
   };
 
+  /**
+   * A plan day a timer may still log against: loaded, not skipped, and not
+   * logged yet (perhaps from another device). Logging a second session for a
+   * day fails on mcat_sessions_occurrence_unique_idx, so anything else is
+   * logged ad hoc instead.
+   */
+  const canLogAgainst = (occurrenceId: string): boolean => {
+    const occurrence = snapshot.occurrences.find((o) => o.id === occurrenceId);
+    return Boolean(occurrence && occurrence.status !== "skipped" && !snapshot.sessions.some((s) => s.occurrenceId === occurrenceId));
+  };
+
   /** Pause and hand back what the log dialog needs; logging then clears it. */
   const stopTimer = (): McatLogPrefill | null => {
     const current = timer.get();
     if (!current) return null;
     const elapsed = activeSessionElapsedMs(current, deps.now());
-    timer.set({ ...current, elapsedMs: elapsed, isRunning: false, lastResumedAt: null });
-    return { occurrenceId: current.occurrenceId ?? null, topicId: current.topicId || null, minutes: wholeMinutes(elapsed) };
+    const occurrenceId = current.occurrenceId && canLogAgainst(current.occurrenceId) ? current.occurrenceId : null;
+    timer.set({ ...current, occurrenceId, elapsedMs: elapsed, isRunning: false, lastResumedAt: null });
+    return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed) };
   };
 
   const cancelTimer = () => timer.set(null);
@@ -159,21 +172,53 @@ export function createMcatActions(deps: McatActionDeps) {
       unlinkTimer(null);
     },
 
-    async startOccurrence(occurrenceId: string): Promise<void> {
+    /**
+     * Starts the day and its timer (spec §14.1 meta). Returns the minutes of
+     * an earlier finished day's unlogged timer that this start replaced, so
+     * the caller can say so; otherwise null.
+     */
+    async startOccurrence(occurrenceId: string): Promise<McatLogPrefill | null> {
       const occurrence = occurrenceById(occurrenceId);
       await rpcStartOccurrence(occurrence.id, buildOccurrenceTaskPayload(occurrence, today));
-      // Start's timer (spec §14.1 meta); never clobber one already running.
-      if (!timer.get()) startTimer(topicIdForOccurrence(occurrence, snapshot.topics) ?? "", occurrence.id);
+      const dayTopicId = topicIdForOccurrence(occurrence, snapshot.topics) ?? "";
+      const current = timer.get();
+      if (!current) {
+        startTimer(dayTopicId, occurrence.id);
+        return null;
+      }
+      // A timer not tied to any day (Study now, then Start) is this day's
+      // study: link it, keeping its minutes, so Mark done can log them.
+      if (!current.occurrenceId) {
+        timer.set({ ...current, topicId: current.topicId || dayTopicId, occurrenceId: occurrence.id });
+        return null;
+      }
+      // A timer kept for a finished day that was never logged ("log later")
+      // gives way to the new day; one on an open day is never clobbered.
+      const linkedDay = snapshot.occurrences.find((o) => o.id === current.occurrenceId);
+      if (current.occurrenceId === occurrence.id || linkedDay?.status !== "completed") return null;
+      const replaced: McatLogPrefill = {
+        occurrenceId: current.occurrenceId,
+        topicId: current.topicId || null,
+        minutes: wholeMinutes(activeSessionElapsedMs(current, deps.now())),
+      };
+      const unlogged = canLogAgainst(current.occurrenceId);
+      startTimer(dayTopicId, occurrence.id);
+      return unlogged ? replaced : null;
     },
 
-    /** Returns a log prefill when a timer was running for this day. */
+    /**
+     * Returns a log prefill when a timer was on this day (or on no day).
+     * The timer is paused and kept, not cleared, so closing the dialog
+     * ("log later") keeps the minutes for Log results (spec §15.6). Logging
+     * the day clears it.
+     */
     async markDone(occurrenceId: string): Promise<McatLogPrefill | null> {
       await rpcMarkDone(occurrenceId, null);
       const current = timer.get();
-      if (!current || current.occurrenceId !== occurrenceId) return null;
-      const minutes = wholeMinutes(activeSessionElapsedMs(current, deps.now()));
-      timer.set(null);
-      return { occurrenceId, topicId: current.topicId || null, minutes };
+      if (!current || (current.occurrenceId && current.occurrenceId !== occurrenceId)) return null;
+      const elapsed = activeSessionElapsedMs(current, deps.now());
+      timer.set({ ...current, occurrenceId, elapsedMs: elapsed, isRunning: false, lastResumedAt: null });
+      return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed) };
     },
 
     async skipOccurrence(occurrenceId: string, reason: string): Promise<void> {
@@ -189,21 +234,27 @@ export function createMcatActions(deps: McatActionDeps) {
 
     async dismissLogging(occurrenceId: string): Promise<void> {
       await dismissMcatOccurrenceLogging(userId, occurrenceId);
+      // Nothing to log for the day, but a timer still on it keeps its minutes.
+      unlinkTimer(occurrenceId);
     },
 
     async logSession(input: McatLogSessionInput): Promise<void> {
       const topic = topicById(input.topicId);
       const attempted = nonNegativeInt(input.questionsAttempted);
       const correct = Math.min(nonNegativeInt(input.questionsCorrect), attempted);
+      // A plan day logged late counts toward the day it was finished.
+      const studiedOn = input.occurrenceId
+        ? planDayStudyDate(snapshot.occurrences.find((o) => o.id === input.occurrenceId), today)
+        : today;
       const next = applySessionToTopic(
         topic,
         { questionsAttempted: attempted, questionsCorrect: correct, flashcardsMade: input.flashcardsMade, confidenceAfter: input.confidenceAfter },
-        today,
+        studiedOn,
       );
       await rpcLogSession(
         {
           occurrence_id: input.occurrenceId,
-          date: today,
+          date: studiedOn,
           topic_id: topic.id,
           minutes: nonNegativeInt(input.minutes),
           questions_attempted: attempted,

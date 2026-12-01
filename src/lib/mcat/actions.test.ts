@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { getSeedMcatTopics, type ActiveMcatSession } from "./foundation";
+import { getSeedMcatTopics, type ActiveMcatSession, type McatSession, type McatTopic } from "./foundation";
 import { generateMcatPhase0PlanOccurrences } from "./plan";
 import { getMcatControlCenterSnapshot } from "./snapshot";
 import type { McatPlanInstance } from "./types";
@@ -30,10 +30,19 @@ const days = generateMcatPhase0PlanOccurrences("2026-06-01", { today: "2026-06-0
 const buffersDay = days.find((d) => d.topic === "buffers")!;
 const topics = getSeedMcatTopics();
 
-function setup(options: { timer?: ActiveMcatSession | null; planInstance?: McatPlanInstance | null; now?: number } = {}) {
+function setup(
+  options: {
+    timer?: ActiveMcatSession | null;
+    planInstance?: McatPlanInstance | null;
+    now?: number;
+    occurrences?: typeof days;
+    sessions?: McatSession[];
+    topics?: McatTopic[];
+  } = {},
+) {
   const snapshot = getMcatControlCenterSnapshot({
-    today: "2026-06-15", topics, sessions: [], errors: [], carsEntries: [],
-    planInstance: options.planInstance ?? null, occurrences: days, tasks: [], hasActiveSession: Boolean(options.timer),
+    today: "2026-06-15", topics: options.topics ?? topics, sessions: options.sessions ?? [], errors: [], carsEntries: [],
+    planInstance: options.planInstance ?? null, occurrences: options.occurrences ?? days, tasks: [], hasActiveSession: Boolean(options.timer),
   });
   const timer = { current: options.timer ?? null };
   const actions = createMcatActions({
@@ -57,20 +66,28 @@ describe("plan actions", () => {
     expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, topicId: "chemical-processes-buffers", isRunning: true });
   });
 
-  test("starting a day leaves an already-running timer alone", async () => {
+  test("starting a day takes over a timer that is on no day, keeping its minutes and topic", async () => {
     const running = { topicId: "x", elapsedMs: 5, isRunning: true, lastResumedAt: 1, startedAt: 1, occurrenceId: null };
     const { actions, timer } = setup({ timer: running });
-    await actions.startOccurrence(buffersDay.id);
+    expect(await actions.startOccurrence(buffersDay.id)).toBeNull();
+    expect(timer.current).toEqual({ ...running, occurrenceId: buffersDay.id });
+  });
+
+  test("starting a day leaves a timer on another open day alone", async () => {
+    const running = { topicId: "x", elapsedMs: 5, isRunning: true, lastResumedAt: 1, startedAt: 1, occurrenceId: days[0].id };
+    const { actions, timer } = setup({ timer: running });
+    expect(await actions.startOccurrence(buffersDay.id)).toBeNull();
     expect(timer.current).toBe(running);
   });
 
-  test("marking a timed day done clears the timer and returns a log prefill with the real minutes", async () => {
+  test("marking a timed day done pauses the timer on that day and returns a log prefill with the real minutes", async () => {
     const started = 1_000_000 - 47 * 60_000;
     const timed = { topicId: "chemical-processes-buffers", elapsedMs: 0, isRunning: true, lastResumedAt: started, startedAt: started, occurrenceId: buffersDay.id };
     const { actions, timer } = setup({ timer: timed });
     const prefill = await actions.markDone(buffersDay.id);
     expect(repo.rpcMarkDone).toHaveBeenCalledWith(buffersDay.id, null);
-    expect(timer.current).toBeNull();
+    // Kept, so "log later" doesn't lose the minutes; logging the day clears it.
+    expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, isRunning: false, lastResumedAt: null, elapsedMs: 47 * 60_000 });
     expect(prefill).toEqual({ occurrenceId: buffersDay.id, topicId: "chemical-processes-buffers", minutes: 47 });
   });
 
@@ -207,5 +224,104 @@ describe("timer and plan-day changes (final review)", () => {
     const { actions, timer } = setup({ timer: timedOn(buffersDay.id) });
     await actions.restartPlan("2026-12-01");
     expect(timer.current).toMatchObject({ occurrenceId: null, elapsedMs: 600_000 });
+  });
+});
+
+describe("pre-promotion review fixes", () => {
+  const minutesAgo = (m: number) => 1_000_000 - m * 60_000;
+  const finishedAt = (y: number, mo: number, d: number, h: number) => new Date(y, mo - 1, d, h, 30).toISOString();
+  const withDay = (id: string, patch: Partial<(typeof days)[number]>) => days.map((d) => (d.id === id ? { ...d, ...patch } : d));
+  const logInput = (occurrenceId: string | null) => ({
+    topicId: "chemical-processes-buffers", occurrenceId, minutes: 30, questionsAttempted: 4, questionsCorrect: 3,
+    confidenceBefore: null, confidenceAfter: null, mistakeTypes: [], notes: "", flashcardsMade: 0,
+  });
+
+  test("Mark done takes a timer that is on no day (Study now, then Mark done)", async () => {
+    const running = { topicId: "t", elapsedMs: 0, isRunning: true, lastResumedAt: minutesAgo(50), startedAt: minutesAgo(50), occurrenceId: null };
+    const { actions, timer } = setup({ timer: running });
+    expect(await actions.markDone(buffersDay.id)).toEqual({ occurrenceId: buffersDay.id, topicId: "t", minutes: 50 });
+    expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, isRunning: false });
+  });
+
+  test("Mark done leaves a timer on another day alone", async () => {
+    const running = { topicId: "t", elapsedMs: 0, isRunning: true, lastResumedAt: 1, startedAt: 1, occurrenceId: days[0].id };
+    const { actions, timer } = setup({ timer: running });
+    expect(await actions.markDone(buffersDay.id)).toBeNull();
+    expect(timer.current).toBe(running);
+  });
+
+  test("starting the next day replaces a timer kept for a finished, unlogged day and reports its minutes", async () => {
+    const kept = { topicId: "t", elapsedMs: 23 * 60_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: days[0].id };
+    const occurrences = withDay(days[0].id, { status: "completed", completed_at: finishedAt(2026, 6, 14, 20) });
+    const { actions, timer } = setup({ timer: kept, occurrences });
+    expect(await actions.startOccurrence(buffersDay.id)).toEqual({ occurrenceId: days[0].id, topicId: "t", minutes: 23 });
+    expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, elapsedMs: 0, isRunning: true, topicId: "chemical-processes-buffers" });
+  });
+
+  test("a finished day's timer gives way silently when that day was already logged elsewhere", async () => {
+    const kept = { topicId: "t", elapsedMs: 23 * 60_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: days[0].id };
+    const occurrences = withDay(days[0].id, { status: "completed", completed_at: finishedAt(2026, 6, 14, 20) });
+    const sessions = [{ id: "s1", occurrenceId: days[0].id, date: "2026-06-14", topicId: "t", minutes: 23 } as McatSession];
+    const { actions, timer } = setup({ timer: kept, occurrences, sessions });
+    expect(await actions.startOccurrence(buffersDay.id)).toBeNull();
+    expect(timer.current).toMatchObject({ occurrenceId: buffersDay.id, elapsedMs: 0 });
+  });
+
+  test("logging a plan day clears the timer kept on it", async () => {
+    const kept = { topicId: "t", elapsedMs: 600_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: buffersDay.id };
+    const { actions, timer } = setup({ timer: kept });
+    await actions.logSession(logInput(buffersDay.id));
+    expect(timer.current).toBeNull();
+  });
+
+  test("Nothing to log unlinks a timer from that day but keeps its minutes", async () => {
+    const kept = { topicId: "t", elapsedMs: 600_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: buffersDay.id };
+    const { actions, timer } = setup({ timer: kept });
+    await actions.dismissLogging(buffersDay.id);
+    expect(repo.dismissMcatOccurrenceLogging).toHaveBeenCalledWith("user-1", buffersDay.id);
+    expect(timer.current).toMatchObject({ occurrenceId: null, elapsedMs: 600_000 });
+  });
+
+  test("Stop & log for a day already logged elsewhere logs ad hoc instead of failing on the one-log-per-day index", () => {
+    const kept = { topicId: "t", elapsedMs: 600_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: buffersDay.id };
+    const sessions = [{ id: "s1", occurrenceId: buffersDay.id, date: "2026-06-15", topicId: "t", minutes: 10 } as McatSession];
+    const { actions, timer } = setup({ timer: kept, sessions });
+    expect(actions.stopTimer()).toEqual({ occurrenceId: null, topicId: "t", minutes: 10 });
+    expect(timer.current?.occurrenceId).toBeNull();
+  });
+
+  test("Stop & log for a skipped day logs ad hoc", () => {
+    const kept = { topicId: "t", elapsedMs: 600_000, isRunning: false, lastResumedAt: null, startedAt: 1, occurrenceId: buffersDay.id };
+    const { actions } = setup({ timer: kept, occurrences: withDay(buffersDay.id, { status: "skipped" }) });
+    expect(actions.stopTimer()?.occurrenceId).toBeNull();
+  });
+
+  test("a plan day logged the morning after it was finished counts toward the day it was finished", async () => {
+    const occurrences = withDay(buffersDay.id, { status: "completed", completed_at: finishedAt(2026, 6, 14, 22) });
+    const { actions } = setup({ occurrences });
+    await actions.logSession(logInput(buffersDay.id));
+    const [session, topicRow] = vi.mocked(repo.rpcLogSession).mock.calls[0];
+    expect(session).toMatchObject({ occurrence_id: buffersDay.id, date: "2026-06-14" });
+    expect(topicRow).toMatchObject({ last_reviewed: "2026-06-14" });
+  });
+
+  test("a late log never moves the topic's last review backwards", async () => {
+    const occurrences = withDay(buffersDay.id, { status: "completed", completed_at: finishedAt(2026, 6, 12, 9) });
+    const reviewedLater = topics.map((t) => (t.id === "chemical-processes-buffers" ? { ...t, lastReviewed: "2026-06-14" } : t));
+    const { actions } = setup({ occurrences, topics: reviewedLater });
+    await actions.logSession(logInput(buffersDay.id));
+    const [session, topicRow] = vi.mocked(repo.rpcLogSession).mock.calls[0];
+    expect(session).toMatchObject({ date: "2026-06-12" });
+    expect(topicRow).toMatchObject({ last_reviewed: "2026-06-14" });
+  });
+
+  test("ad-hoc logs, unfinished days, and finish times after today are dated today", async () => {
+    const occurrences = withDay(buffersDay.id, { status: "completed", completed_at: finishedAt(2026, 6, 16, 9) });
+    const { actions } = setup({ occurrences });
+    await actions.logSession(logInput(buffersDay.id));
+    await actions.logSession(logInput(days[0].id));
+    await actions.logSession(logInput(null));
+    const dates = vi.mocked(repo.rpcLogSession).mock.calls.map(([session]) => session.date);
+    expect(dates).toEqual(["2026-06-15", "2026-06-15", "2026-06-15"]);
   });
 });

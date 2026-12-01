@@ -2,15 +2,24 @@
 // cross-domain rules (heavy academic load or poor sleep override the plan)
 // and otherwise mirrors the MCAT page's Today command, so both pages agree.
 import { createDefaultMcatFoundationState, getMcatDailyNextMove, type McatFoundationState } from "@/lib/mcat/foundation";
-import type { McatControlCenterSnapshot } from "@/lib/mcat/types";
+import type { McatControlCenterSnapshot, McatControlCenterStatus } from "@/lib/mcat/types";
 
 export type McatDashboardMove = { title: string; detail: string; topic: string };
 
 export function getMcatDashboardMove(
   snapshot: McatControlCenterSnapshot | null,
   context: { academicRisk: number; sleepReadiness: number },
+  status: McatControlCenterStatus = "ready",
 ): McatDashboardMove {
-  if (!snapshot) return getMcatDailyNextMove(createDefaultMcatFoundationState(), context);
+  if (!snapshot) {
+    // Don't stand in a made-up "no sessions yet" move for data that is
+    // still loading or failed to load.
+    if (status === "loading") return { title: "Loading your MCAT plan…", detail: "", topic: "MCAT" };
+    if (status === "error") {
+      return { title: "MCAT plan didn't load", detail: "Open MCAT to try again.", topic: "MCAT" };
+    }
+    return getMcatDailyNextMove(createDefaultMcatFoundationState(), context);
+  }
 
   const state: McatFoundationState = {
     stage: "Foundation Builder",

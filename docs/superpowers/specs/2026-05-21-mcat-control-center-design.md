@@ -409,7 +409,7 @@ The normalization migration must be reversible-by-retention and self-verifying:
 
 `weakTopics` and `recentErrors` use total, deterministic orderings — a final unique key guarantees a total order so results never reshuffle between loads:
 
-- **`weakTopics`** — top **5** merged topics. Sort: `weakness desc`, then `retest_urgency desc`, then `next_review_date asc nulls last`, then `topic_id asc`.
+- **`weakTopics`** — top **5** merged topics, leaving out topics labeled "Delay Until Coursework" (the catalog seeds them with the highest weakness, so they would otherwise fill the list). Sort: `weakness desc`, then `retest_urgency desc`, then `next_review_date asc nulls last`, then `topic_id asc`.
 - **`recentErrors`** — the **10** most recent unresolved errors. Sort: `date desc`, then `created_at desc`, then `id asc`.
 
 ### 14.7 Snapshot data-status flags
@@ -467,6 +467,14 @@ Plan-day topics ("buffers", "amino acids") are free text and never equal catalog
 
 ### 15.6 Timer and Mark done
 The running-timer card (start, pause, resume, stop → log with actual minutes, cancel) is kept. Mark done with a running timer stops it and opens the log dialog prefilled with the actual minutes; closing the dialog is "log later".
+
+Revised in the pre-promotion review (2026-11-30):
+- Mark done pauses the timer and keeps it on the day instead of clearing it, so "log later" (the button, Escape, a reload) keeps the minutes. **Log results** for a day whose timer is still on it, including a day finished in the Daily OS, opens with the timer's minutes. Logging the day clears the timer; **Nothing to log** unlinks it and keeps its minutes.
+- Start takes over a timer that is on no day (Study now, then Start), keeping its minutes. A timer kept for an earlier finished, unlogged day gives way to the new day's timer, and a toast gives its minutes. A timer on another open day is left alone.
+- Mark done also consumes a timer that is on no day.
+- A timer started more than 24 hours ago is dropped on load, with a toast, so a leftover from the retired page can't block the day timer.
+- A plan-day session is dated the local day the day was finished (never later than today), so logging the next morning doesn't break the streak or move the minutes into the wrong week.
+- Stop & log for a day that is already logged or skipped logs ad hoc instead of failing on the one-session-per-day index.
 
 ### 15.7 Today command states
 `unseeded | ready | overdue | in_progress | completed_needs_logging | plan_complete`. Today's own occurrence, once completed and not yet logged or dismissed, stays current so "Log results" is offered right away. `plan_complete` replaces the old fall-through that told a finished user to seed again.

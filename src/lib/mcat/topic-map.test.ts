@@ -45,4 +45,10 @@ describe("template topic → catalog topic map (spec §15.5)", () => {
     );
     expect(topicIdForOccurrence({ topic: "weak-topic review" }, topics)).toBe("biomolecules-enzyme-basics");
   });
+
+  test("weak-topic review never lands on a 'Delay Until Coursework' topic", () => {
+    const topics = getSeedMcatTopics();
+    const id = topicIdForOccurrence({ topic: "weak-topic review" }, topics);
+    expect(topics.find((t) => t.id === id)?.priorityLabel).not.toBe("Delay Until Coursework");
+  });
 });

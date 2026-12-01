@@ -5,10 +5,15 @@ import { invalidateCanonicalPromptContext } from "@/hooks/useCanonicalPromptCont
 import { useMcatData } from "@/hooks/useMcatData";
 import { createMcatActions, type McatActions, type McatCarsInput, type McatLogPrefill, type McatLogSessionInput } from "@/lib/mcat/actions";
 import { readActiveSessionMirror, writeActiveSessionMirror } from "@/lib/mcat/active-session-mirror";
-import type { ActiveMcatSession, McatSrsRating, McatTopicStatus } from "@/lib/mcat/foundation";
+import { isStaleActiveSession, type ActiveMcatSession, type McatSrsRating, type McatTopicStatus } from "@/lib/mcat/foundation";
 import { fetchMcatFoundationMeta, saveMcatActiveSession } from "@/lib/mcat/repository";
 
 const wallClock = () => Date.now();
+
+/** A timer from more than a day ago is a leftover; don't resume it. */
+function freshTimer(session: ActiveMcatSession | null): ActiveMcatSession | null {
+  return session && !isStaleActiveSession(session, wallClock()) ? session : null;
+}
 
 /**
  * The MCAT page's hook: the shared snapshot plus the running timer and every
@@ -17,7 +22,7 @@ const wallClock = () => Date.now();
  * updates: the RPCs own the state transitions and their guards.
  */
 export function useMcatControlCenter() {
-  const [activeSession, setActiveSession] = useState<ActiveMcatSession | null>(() => readActiveSessionMirror());
+  const [activeSession, setActiveSession] = useState<ActiveMcatSession | null>(() => freshTimer(readActiveSessionMirror()));
   const data = useMcatData({ hasActiveSession: Boolean(activeSession) });
   const { userId, snapshot, today, queryKey, planInstance } = data;
   const queryClient = useQueryClient();
@@ -53,9 +58,17 @@ export function useMcatControlCenter() {
           void saveMcatActiveSession(userId, timerRef.current).catch(() => undefined);
           return;
         }
-        timerRef.current = meta.activeSession;
-        setActiveSession(meta.activeSession);
-        writeActiveSessionMirror(meta.activeSession);
+        const saved = meta.activeSession;
+        if (saved && !freshTimer(saved)) {
+          // E.g. a timer the retired MCAT page left running in May. Clear it
+          // everywhere so no device resumes it, and say so.
+          persistTimer(null);
+          toast.info(`Cleared an old study timer from ${new Date(saved.startedAt).toLocaleDateString()}.`);
+          return;
+        }
+        timerRef.current = saved;
+        setActiveSession(saved);
+        writeActiveSessionMirror(saved);
       })
       .catch(() => {
         // Offline or failed: keep the local mirror.
@@ -63,7 +76,7 @@ export function useMcatControlCenter() {
     return () => {
       active = false;
     };
-  }, [userId]);
+  }, [userId, persistTimer]);
 
   // Built at call time (event handlers), never during render.
   const buildActions = useCallback((): McatActions | null => {
@@ -90,7 +103,7 @@ export function useMcatControlCenter() {
         const result = await work(actions);
         await queryClient.invalidateQueries({ queryKey });
         // Materialized tasks feed the AI planning context's task summary too.
-        if (touchesTasks) invalidateCanonicalPromptContext();
+        if (touchesTasks) invalidateCanonicalPromptContext({ mcatFresh: true });
         return result;
       } catch (error) {
         toast.error(`${label} didn't work: ${error instanceof Error ? error.message : "unknown error"}`);
@@ -106,7 +119,19 @@ export function useMcatControlCenter() {
     ready: Boolean(userId && snapshot),
     seedPlan: () => run("Starting the plan", (a) => a.seedPlan()),
     restartPlan: (startDate: string) => run("Restarting the plan", (a) => a.restartPlan(startDate), true),
-    startOccurrence: (occurrenceId: string) => run("Starting the day", (a) => a.startOccurrence(occurrenceId), true),
+    startOccurrence: (occurrenceId: string) =>
+      run(
+        "Starting the day",
+        async (a) => {
+          const replaced = await a.startOccurrence(occurrenceId);
+          if (replaced) {
+            toast.info(
+              `Your timer from the last finished day (${replaced.minutes} min) was replaced. Enter those minutes when you log that day under Needs logging.`,
+            );
+          }
+        },
+        true,
+      ),
     markDone: (occurrenceId: string): Promise<McatLogPrefill | null> =>
       run("Marking the day done", (a) => a.markDone(occurrenceId), true),
     skipOccurrence: (occurrenceId: string, reason: string) =>

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { makeTask } from "@/lib/task-system";
 import { getSeedMcatTopics, type McatSession } from "./foundation";
 import { generateMcatPhase0PlanOccurrences, type McatPlanOccurrence } from "./plan";
-import { getMcatControlCenterSnapshot } from "./snapshot";
+import { getMcatControlCenterSnapshot, planDayStudyDate } from "./snapshot";
 import type { McatPlanInstance, McatSnapshotInput } from "./types";
 
 const originalTz = process.env.TZ;
@@ -153,5 +153,20 @@ describe("analytics slices", () => {
     expect(snap.weakTopics).toHaveLength(5);
     expect(snap.weakTopics[0].id).toBe(topics[7].id);
     expect(snap.topics).toBe(topics);
+  });
+});
+
+describe("planDayStudyDate (pre-promotion review)", () => {
+  const local = (d: number, h: number) => new Date(2026, 11, d, h, 30).toISOString();
+  test("a day finished on an earlier local day counts toward that day", () => {
+    expect(planDayStudyDate({ completed_at: local(6, 22) }, "2026-12-07")).toBe("2026-12-06");
+    expect(planDayStudyDate({ completed_at: local(6, 0) }, "2026-12-07")).toBe("2026-12-06");
+  });
+  test("today, unfinished, unreadable, or future finish times count toward today", () => {
+    expect(planDayStudyDate({ completed_at: local(7, 8) }, "2026-12-07")).toBe("2026-12-07");
+    expect(planDayStudyDate({ completed_at: null }, "2026-12-07")).toBe("2026-12-07");
+    expect(planDayStudyDate({ completed_at: "not a date" }, "2026-12-07")).toBe("2026-12-07");
+    expect(planDayStudyDate({ completed_at: local(9, 8) }, "2026-12-07")).toBe("2026-12-07");
+    expect(planDayStudyDate(undefined, "2026-12-07")).toBe("2026-12-07");
   });
 });
