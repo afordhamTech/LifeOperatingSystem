@@ -29,7 +29,15 @@ import {
 } from "@/lib/mcat/repository";
 import { buildSeedPayload, seedStartFor } from "@/lib/mcat/seed";
 import { planDayStudyDate } from "@/lib/mcat/snapshot";
-import { canLogPlanDay, isLiveStudyNow, planDayHasLog, timerElapsedMs, timerFinishedDay } from "@/lib/mcat/timer";
+import {
+  canLogPlanDay,
+  describeReplacedTimer,
+  isLiveStudyNow,
+  planDayHasLog,
+  timerElapsedMs,
+  timerFinishedDay,
+  type McatReplacedTimer,
+} from "@/lib/mcat/timer";
 import { topicIdForOccurrence } from "@/lib/mcat/topic-map";
 import type { McatControlCenterSnapshot, McatPlanInstance } from "@/lib/mcat/types";
 
@@ -48,18 +56,15 @@ export type McatActionDeps = {
   now(): number;
 };
 
-/** What the log dialog opens with after Mark done or Stop (spec §15.6). */
-export type McatLogPrefill = { occurrenceId: string | null; topicId: string | null; minutes: number };
-
 /**
- * A timer that a new one replaced (Start, or Topic details "Start session"),
- * so the caller can say what became of its minutes. `finishedDayId` is the
- * finished, unlogged day it was kept for: those minutes belong in that day's
- * log. `loggedDayId` is the finished day it was on when that day already has
- * its log (from another device, say), which most likely counts these minutes
- * already. Null when nothing with any minutes was replaced.
+ * What the log dialog opens with after Mark done or Stop (spec §15.6).
+ * `timerStartedAt` names the timer the minutes came from, so logging them
+ * clears that timer and never a newer one taken from another device while
+ * the dialog was open.
  */
-export type McatReplacedTimer = { minutes: number; finishedDayId: string | null; loggedDayId: string | null };
+export type McatLogPrefill = { occurrenceId: string | null; topicId: string | null; minutes: number; timerStartedAt: number };
+
+export type { McatReplacedTimer };
 
 export type McatLogSessionInput = {
   topicId: string;
@@ -74,6 +79,11 @@ export type McatLogSessionInput = {
   flashcardsMade: number;
   /** The log closes out the running timer. */
   fromTimer?: boolean;
+  /**
+   * The timer the minutes came from (its startedAt), when they came from one.
+   * Logging clears that timer only, whatever timer is current by then.
+   */
+  timerStartedAt?: number | null;
 };
 
 export type McatCarsInput = {
@@ -144,7 +154,7 @@ export function createMcatActions(deps: McatActionDeps) {
     // Taken off a day it can't be logged against, it is a leftover from then on.
     const detachedFrom = current.occurrenceId && !occurrenceId ? current.occurrenceId : current.detachedFrom ?? null;
     timer.set({ ...current, occurrenceId, detachedFrom, elapsedMs: elapsed, isRunning: false, lastResumedAt: null, pausedAt: deps.now() });
-    return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed) };
+    return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed), timerStartedAt: current.startedAt };
   };
 
   const cancelTimer = () => timer.set(null);
@@ -176,16 +186,8 @@ export function createMcatActions(deps: McatActionDeps) {
   };
 
   /** What a timer about to be replaced held, for the caller to report; null under a minute. */
-  const replacing = (current: ActiveMcatSession | null): McatReplacedTimer | null => {
-    if (!current) return null;
-    const minutes = Math.round(elapsedOf(current) / 60_000);
-    if (minutes < 1) return null;
-    const finished = timerFinishedDay(current, snapshot);
-    if (!finished) return { minutes, finishedDayId: null, loggedDayId: null };
-    return canLogAgainst(finished.id)
-      ? { minutes, finishedDayId: finished.id, loggedDayId: null }
-      : { minutes, finishedDayId: null, loggedDayId: finished.id };
-  };
+  const replacing = (current: ActiveMcatSession | null): McatReplacedTimer | null =>
+    describeReplacedTimer(current, snapshot, deps.now());
 
   return {
     startTimer,
@@ -264,7 +266,7 @@ export function createMcatActions(deps: McatActionDeps) {
         lastResumedAt: null,
         pausedAt: deps.now(),
       });
-      return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed) };
+      return { occurrenceId, topicId: current.topicId || null, minutes: wholeMinutes(elapsed), timerStartedAt: current.startedAt };
     },
 
     /**
@@ -333,7 +335,15 @@ export function createMcatActions(deps: McatActionDeps) {
         topicToProgressRow(next),
       );
       const current = timer.get();
-      if (input.fromTimer || (current && input.occurrenceId && current.occurrenceId === input.occurrenceId)) timer.set(null);
+      if (!current) return;
+      // A log made from a timer closes out that timer only. The dialog may
+      // have stayed open while this page took a newer timer saved on another
+      // device, which these minutes don't cover.
+      if (input.timerStartedAt != null) {
+        if (current.startedAt === input.timerStartedAt) timer.set(null);
+        return;
+      }
+      if (input.fromTimer || (input.occurrenceId && current.occurrenceId === input.occurrenceId)) timer.set(null);
     },
 
     async addError(input: { topicId: string; type: string; note: string }): Promise<void> {

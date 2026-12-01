@@ -73,10 +73,11 @@ export function timerPausedAtFinish(timer: ActiveMcatSession, plan: PlanDays, no
 
 /**
  * Both copies are the same timer in the same running stretch: started
- * together, on the same day, running since the same resume. A change worked
- * out from one copy without the person acting (the pause at a day's finish)
- * may replace only such a copy, never a timer changed elsewhere meanwhile.
- * saveMcatActiveSessionIfStillRunning applies the same test in Supabase.
+ * together, on the same day and topic, running since the same resume. A
+ * change worked out from one copy without the person acting (the pause at a
+ * day's finish) may replace only such a copy, never a timer changed elsewhere
+ * meanwhile, a topic change included. saveMcatActiveSessionIfStillRunning
+ * applies the same test in Supabase.
  */
 export function isSameRunningStretch(a: ActiveMcatSession | null, b: ActiveMcatSession | null): boolean {
   return Boolean(
@@ -86,8 +87,60 @@ export function isSameRunningStretch(a: ActiveMcatSession | null, b: ActiveMcatS
       b.isRunning &&
       a.startedAt === b.startedAt &&
       a.lastResumedAt === b.lastResumedAt &&
+      a.topicId === b.topicId &&
       (a.occurrenceId ?? null) === (b.occurrenceId ?? null),
   );
+}
+
+/** Two copies of the timer that say the same thing (or both no timer). */
+export function isSameTimerState(a: ActiveMcatSession | null, b: ActiveMcatSession | null): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.topicId === b.topicId &&
+    a.elapsedMs === b.elapsedMs &&
+    a.isRunning === b.isRunning &&
+    a.lastResumedAt === b.lastResumedAt &&
+    a.startedAt === b.startedAt &&
+    (a.pausedAt ?? null) === (b.pausedAt ?? null) &&
+    (a.occurrenceId ?? null) === (b.occurrenceId ?? null) &&
+    (a.detachedFrom ?? null) === (b.detachedFrom ?? null)
+  );
+}
+
+/**
+ * A timer that gave way to a new one (Start, Topic details "Start session",
+ * or a change on another device's copy), so the person can be told what
+ * became of its minutes. `finishedDayId` is the finished, unlogged day it was
+ * kept for: those minutes belong in that day's log. `loggedDayId` is the
+ * finished day it was on when that day already has its log (from another
+ * device, say), which most likely counts these minutes already.
+ */
+export type McatReplacedTimer = { minutes: number; finishedDayId: string | null; loggedDayId: string | null };
+
+/** What a timer held when it gave way, judged against the plan; null under a minute. */
+export function describeReplacedTimer(timer: ActiveMcatSession | null, plan: PlanDays, now: number): McatReplacedTimer | null {
+  if (!timer) return null;
+  const minutes = Math.round(timerElapsedMs(timer, plan, now) / 60_000);
+  if (minutes < 1) return null;
+  const finished = timerFinishedDay(timer, plan);
+  if (!finished) return { minutes, finishedDayId: null, loggedDayId: null };
+  return canLogPlanDay(plan, finished.id)
+    ? { minutes, finishedDayId: finished.id, loggedDayId: null }
+    : { minutes, finishedDayId: null, loggedDayId: finished.id };
+}
+
+/** The toast for a replaced timer: where its minutes should go, if anywhere. */
+export function replacedTimerMessage(replaced: McatReplacedTimer, occurrences: readonly McatPlanOccurrence[]): string {
+  const dayId = replaced.finishedDayId ?? replaced.loggedDayId;
+  const day = dayId ? occurrences.find((o) => o.id === dayId) : null;
+  const dayName = day ? `"${day.title}"` : "a finished day";
+  if (replaced.finishedDayId) {
+    return `Your timer for ${dayName} (${replaced.minutes} min) was replaced. Enter those minutes when you log that day under Needs logging.`;
+  }
+  if (replaced.loggedDayId) {
+    return `Your timer for ${dayName} (${replaced.minutes} min) was replaced. That day already has its log, so add those minutes with Log session only if they were extra study.`;
+  }
+  return `Your earlier study timer (${replaced.minutes} min) was replaced. If those minutes should count, add them with Log session.`;
 }
 
 /** Says what became of a leftover's minutes when it is dropped on load (see isStaleActiveSession). */

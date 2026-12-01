@@ -386,7 +386,8 @@ export async function saveMcatActiveSessionIfStillRunning(
     .eq("user_id", userId)
     .eq("active_session->>isRunning", "true")
     .eq("active_session->>startedAt", String(running.startedAt))
-    .eq("active_session->>lastResumedAt", String(running.lastResumedAt));
+    .eq("active_session->>lastResumedAt", String(running.lastResumedAt))
+    .eq("active_session->>topicId", running.topicId);
   const sameDay = running.occurrenceId
     ? update.eq("active_session->>occurrenceId", running.occurrenceId)
     : update.is("active_session->>occurrenceId", null);

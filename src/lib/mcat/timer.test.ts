@@ -3,8 +3,11 @@ import type { ActiveMcatSession, McatSession } from "./foundation";
 import { generateMcatPhase0PlanOccurrences } from "./plan";
 import {
   canLogPlanDay,
+  describeReplacedTimer,
   isLiveStudyNow,
   isSameRunningStretch,
+  isSameTimerState,
+  replacedTimerMessage,
   staleTimerMessage,
   timerElapsedMs,
   timerFinishedDay,
@@ -96,7 +99,13 @@ describe("which saved copy the automatic pause at a finish may replace (fourth r
   const running = runningOn("occ-1", at(19));
 
   test("the same timer, running since the same resume", () => {
-    expect(isSameRunningStretch(running, { ...running, topicId: "other-topic" })).toBe(true);
+    expect(isSameRunningStretch(running, { ...running, elapsedMs: 0, pausedAt: null })).toBe(true);
+  });
+
+  test("not a timer whose topic was changed on another device (fifth review)", () => {
+    // The phone pointed the running timer at another topic. The laptop's
+    // pause, worked out from its older copy, must not put the old topic back.
+    expect(isSameRunningStretch(running, { ...running, topicId: "other-topic" })).toBe(false);
   });
 
   test("not a timer paused, resumed, restarted, moved to another day or cleared elsewhere meanwhile", () => {
@@ -112,6 +121,70 @@ describe("which saved copy the automatic pause at a finish may replace (fourth r
     const studyNow = runningOn(null, at(19));
     expect(isSameRunningStretch(studyNow, { ...studyNow, occurrenceId: undefined })).toBe(true);
     expect(isSameRunningStretch(studyNow, running)).toBe(false);
+  });
+});
+
+describe("whether a read of the saved timer changes anything here (fifth review)", () => {
+  const timer = runningOn("occ-1", at(19));
+
+  test("equal copies, with missing optional fields read as none", () => {
+    expect(isSameTimerState(timer, { ...timer })).toBe(true);
+    expect(isSameTimerState({ ...timer, pausedAt: null, detachedFrom: null }, timer)).toBe(true);
+    expect(isSameTimerState(null, null)).toBe(true);
+  });
+
+  test("any field changed elsewhere, or a timer on one side only, is a change", () => {
+    const paused = { ...timer, isRunning: false, lastResumedAt: null, elapsedMs: 60_000, pausedAt: at(19, 1) };
+    for (const other of [paused, { ...timer, topicId: "x" }, { ...timer, occurrenceId: "occ-2" }, { ...timer, detachedFrom: "occ-1" }, runningOn("occ-1", at(20))]) {
+      expect(isSameTimerState(timer, other)).toBe(false);
+    }
+    expect(isSameTimerState(timer, null)).toBe(false);
+    expect(isSameTimerState(null, timer)).toBe(false);
+  });
+});
+
+describe("what a replaced timer held, and the toast that says so", () => {
+  const titled = days.map((d) => (d.id === "occ-1" ? { ...d, title: "Buffers" } : d));
+  const keptFor = (id: string, minutes: number): ActiveMcatSession => ({
+    topicId: "t", elapsedMs: minutes * 60_000, isRunning: false, lastResumedAt: null, startedAt: at(19), occurrenceId: id,
+  });
+  const done = (id: string) => titled.map((d) => (d.id === id ? { ...d, status: "completed" as const, completed_at: new Date(at(20)).toISOString() } : d));
+  const logged = [{ id: "s1", occurrenceId: "occ-1", date: "2026-06-15", topicId: "t", minutes: 40 } as McatSession];
+
+  test("a timer kept for a finished, unlogged day: its minutes belong in that day's log", () => {
+    const replaced = describeReplacedTimer(keptFor("occ-1", 40), plan(done("occ-1")), at(21));
+    expect(replaced).toEqual({ minutes: 40, finishedDayId: "occ-1", loggedDayId: null });
+    expect(replacedTimerMessage(replaced!, done("occ-1"))).toBe(
+      'Your timer for "Buffers" (40 min) was replaced. Enter those minutes when you log that day under Needs logging.',
+    );
+  });
+
+  test("a timer on a day that already has its log: extra study only", () => {
+    const replaced = describeReplacedTimer(keptFor("occ-1", 40), plan(done("occ-1"), logged), at(21));
+    expect(replaced).toEqual({ minutes: 40, finishedDayId: null, loggedDayId: "occ-1" });
+    expect(replacedTimerMessage(replaced!, done("occ-1"))).toContain("That day already has its log");
+  });
+
+  test("any other timer: add the minutes with Log session if they count", () => {
+    const replaced = describeReplacedTimer(runningOn(null, at(19)), plan(), at(19, 30));
+    expect(replaced).toEqual({ minutes: 30, finishedDayId: null, loggedDayId: null });
+    expect(replacedTimerMessage(replaced!, days)).toBe(
+      "Your earlier study timer (30 min) was replaced. If those minutes should count, add them with Log session.",
+    );
+  });
+
+  test("a running timer on a day finished elsewhere counts only up to the finish", () => {
+    const occurrences = finished("occ-1", new Date(at(19, 40)).toISOString());
+    expect(describeReplacedTimer(runningOn("occ-1", at(19)), plan(occurrences), at(23))?.minutes).toBe(40);
+  });
+
+  test("nothing to say for no timer, or under a minute", () => {
+    expect(describeReplacedTimer(null, plan(), at(19))).toBeNull();
+    expect(describeReplacedTimer(runningOn(null, at(19)), plan(), at(19) + 20_000)).toBeNull();
+  });
+
+  test("a day no longer loaded is named generically", () => {
+    expect(replacedTimerMessage({ minutes: 5, finishedDayId: "gone", loggedDayId: null }, days)).toContain("Your timer for a finished day (5 min)");
   });
 });
 

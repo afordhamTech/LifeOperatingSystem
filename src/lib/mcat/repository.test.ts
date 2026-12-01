@@ -163,6 +163,7 @@ describe("the automatic pause at a day's finish (fourth review)", () => {
       ["eq", "active_session->>isRunning", "true"],
       ["eq", "active_session->>startedAt", "1764990000000"],
       ["eq", "active_session->>lastResumedAt", "1765000000000"],
+      ["eq", "active_session->>topicId", "t"],
       ["eq", "active_session->>occurrenceId", "occ-1"],
       ["select", "user_id"],
     ]);

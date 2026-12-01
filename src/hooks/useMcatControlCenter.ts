@@ -8,14 +8,20 @@ import {
   type McatCarsInput,
   type McatLogPrefill,
   type McatLogSessionInput,
-  type McatReplacedTimer,
 } from "@/lib/mcat/actions";
 import { readActiveSessionMirror, writeActiveSessionMirror } from "@/lib/mcat/active-session-mirror";
 import type { McatRawData } from "@/lib/mcat/loader";
 import { isStaleActiveSession, type ActiveMcatSession, type McatSrsRating, type McatTopicStatus } from "@/lib/mcat/foundation";
 import { fetchMcatFoundationMeta, saveMcatActiveSession, saveMcatActiveSessionIfStillRunning } from "@/lib/mcat/repository";
-import { isSameRunningStretch, staleTimerMessage, timerPausedAtFinish } from "@/lib/mcat/timer";
-import { createMcatTimerSync } from "@/lib/mcat/timer-sync";
+import {
+  describeReplacedTimer,
+  isSameRunningStretch,
+  replacedTimerMessage,
+  staleTimerMessage,
+  timerPausedAtFinish,
+  type McatReplacedTimer,
+} from "@/lib/mcat/timer";
+import { createMcatTimerReader, createMcatTimerSync } from "@/lib/mcat/timer-sync";
 import { notifyLifeeeDataChanged } from "@/lib/prompt-context-events";
 
 const wallClock = () => Date.now();
@@ -101,58 +107,52 @@ export function useMcatControlCenter() {
   useEffect(() => {
     if (!userId) return;
     let active = true;
-    let reading = false;
     sync.reset();
-    const read = () => {
-      if (reading) return;
-      reading = true;
-      const outcome = sync.beginRead();
-      fetchMcatFoundationMeta(userId)
-        .then((meta) => {
-          if (!active) return;
-          setTimerSyncedFor(userId);
-          const result = outcome();
-          if (result === "changed-during-read") {
-            // The person changed the timer meanwhile; make sure that copy is saved.
-            saveCopy(userId);
-          } else if (result === "use-saved") {
-            const saved = meta.activeSession;
-            if (saved && !freshTimer(saved)) {
-              // E.g. a timer the retired MCAT page left in May. Clear it
-              // everywhere so no device resumes it, and say so.
-              persistTimer(null);
-              toast.info(staleTimerMessage(saved));
-              return;
-            }
-            timerRef.current = saved;
-            setActiveSession(saved);
-            writeActiveSessionMirror(saved);
-          }
-          // On "unsaved-change" this page's copy stays; its next save goes out as usual.
-          pauseAtFinish();
-        })
-        .catch(() => {
-          // Offline or failed: keep this page's copy.
-          if (!active) return;
-          setTimerSyncedFor(userId);
-          pauseAtFinish();
-        })
-        .finally(() => {
-          reading = false;
-        });
-    };
-    read();
+    const read = createMcatTimerReader(sync, {
+      fetchSaved: async () => (await fetchMcatFoundationMeta(userId)).activeSession,
+      current: () => timerRef.current,
+      reloadPlan: () => queryClient.invalidateQueries({ queryKey }),
+      wanted: () => active,
+      adopt: (saved) => {
+        if (saved && !freshTimer(saved)) {
+          // E.g. a timer the retired MCAT page left in May. Clear it
+          // everywhere so no device resumes it, and say so.
+          persistTimer(null);
+          toast.info(staleTimerMessage(saved));
+          return;
+        }
+        timerRef.current = saved;
+        setActiveSession(saved);
+        writeActiveSessionMirror(saved);
+      },
+      resave: () => saveCopy(userId),
+      overwrote: (saved) => {
+        if (!freshTimer(saved)) {
+          toast.info(staleTimerMessage(saved));
+          return;
+        }
+        const plan = queryClient.getQueryData<McatRawData>(queryKey)?.input ?? { occurrences: [], sessions: [] };
+        const replaced = describeReplacedTimer(saved, plan, wallClock());
+        if (replaced) toast.info(replacedTimerMessage(replaced, plan.occurrences));
+      },
+      finished: () => {
+        setTimerSyncedFor(userId);
+        pauseAtFinish();
+      },
+    });
+    void read();
     const readIfVisible = () => {
-      if (document.visibilityState === "visible") read();
+      if (document.visibilityState === "visible") void read();
     };
+    const readOnFocus = () => void read();
     document.addEventListener("visibilitychange", readIfVisible);
-    window.addEventListener("focus", read);
+    window.addEventListener("focus", readOnFocus);
     return () => {
       active = false;
       document.removeEventListener("visibilitychange", readIfVisible);
-      window.removeEventListener("focus", read);
+      window.removeEventListener("focus", readOnFocus);
     };
-  }, [userId, sync, saveCopy, persistTimer, pauseAtFinish]);
+  }, [userId, sync, saveCopy, persistTimer, pauseAtFinish, queryClient, queryKey]);
 
   // Each MCAT load after the sign-in read (a refetch, the interval, a Daily OS
   // save) may show the timer's day finished elsewhere. Before that read, the
@@ -181,17 +181,7 @@ export function useMcatControlCenter() {
   /** Tells the person what became of a timer's minutes when a new timer replaced it. */
   const announceReplaced = useCallback(
     (replaced: McatReplacedTimer | null) => {
-      if (!replaced) return;
-      const dayId = replaced.finishedDayId ?? replaced.loggedDayId;
-      const day = dayId ? snapshot?.occurrences.find((o) => o.id === dayId) : null;
-      const dayName = day ? `"${day.title}"` : "a finished day";
-      toast.info(
-        replaced.finishedDayId
-          ? `Your timer for ${dayName} (${replaced.minutes} min) was replaced. Enter those minutes when you log that day under Needs logging.`
-          : replaced.loggedDayId
-            ? `Your timer for ${dayName} (${replaced.minutes} min) was replaced. That day already has its log, so add those minutes with Log session only if they were extra study.`
-            : `Your earlier study timer (${replaced.minutes} min) was replaced. If those minutes should count, add them with Log session.`,
-      );
+      if (replaced) toast.info(replacedTimerMessage(replaced, snapshot?.occurrences ?? []));
     },
     [snapshot],
   );
