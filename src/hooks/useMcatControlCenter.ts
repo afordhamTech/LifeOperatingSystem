@@ -63,18 +63,21 @@ export function useMcatControlCenter() {
   );
 
   // A running timer whose day was finished elsewhere already stops at that
-  // finish (timerStopsAt). Saving it paused there makes the stop final, so a
-  // later snapshot without the day can't start the clock again. Runs when the
-  // saved timer arrives and whenever MCAT data loads after that, never before
-  // the sign-in read, so a stale timer on this device can't overwrite the
-  // saved one. True when it saved.
-  const pauseAtFinish = useCallback((): boolean => {
+  // finish (timerStopsAt). Pausing it there makes the stop final on this
+  // device, so a later snapshot without the day can't start the clock again.
+  // Runs when the saved timer arrives and whenever MCAT data loads after that.
+  // It changes only this device's copy: the saved one may already hold a newer
+  // timer from the device that finished the day, and this device's next
+  // action on the timer saves it as usual.
+  const pauseAtFinish = useCallback(() => {
     const current = timerRef.current;
     const raw = queryClient.getQueryData<McatRawData>(queryKey);
     const paused = current && raw ? timerPausedAtFinish(current, raw.input, wallClock()) : null;
-    if (paused) persistTimer(paused);
-    return Boolean(paused);
-  }, [queryClient, queryKey, persistTimer]);
+    if (!paused) return;
+    timerRef.current = paused;
+    setActiveSession(paused);
+    writeActiveSessionMirror(paused);
+  }, [queryClient, queryKey]);
 
   // Supabase is the timer's durable store: on sign-in its value replaces the
   // local mirror, unless the user already touched the timer meanwhile.
@@ -87,7 +90,8 @@ export function useMcatControlCenter() {
         if (!active) return;
         setTimerSyncedFor(userId);
         if (changedLocally.current) {
-          if (!pauseAtFinish()) void saveMcatActiveSession(userId, timerRef.current).catch(() => undefined);
+          void saveMcatActiveSession(userId, timerRef.current).catch(() => undefined);
+          pauseAtFinish();
           return;
         }
         const saved = meta.activeSession;
@@ -113,7 +117,8 @@ export function useMcatControlCenter() {
   }, [userId, persistTimer, pauseAtFinish]);
 
   // Each MCAT load after the sign-in read (a refetch, the interval, a Daily OS
-  // save) may show the timer's day finished elsewhere.
+  // save) may show the timer's day finished elsewhere. Before that read, the
+  // timer on this device may be about to be replaced by the saved one.
   useEffect(() => {
     if (!userId || timerSyncedFor !== userId) return;
     const hash = hashKey(queryKey);
