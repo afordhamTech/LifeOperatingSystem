@@ -94,15 +94,15 @@ On `/mcat`:
 2. **Restart plan** → pick a start date → a fresh 70-day plan; the May days show as skipped ("Plan restarted").
 3. **Start** today's day → a task appears in the Daily OS (Tasks) and the timer runs. (If you pressed **Study now** earlier today, Start takes over that timer and keeps its minutes.)
 4. **Mark done** with the timer running → the log dialog opens with your real minutes. **Log later** closes it: the day sits under **Needs logging**, and the timer card says the day is finished and waiting to be logged, with **Log results** and discard.
-5. **Log results** (on the timer card, the Today card, or under Needs logging) → the dialog opens with the timer's minutes, not the plan estimate, even the next day. Saving clears the timer, and topic accuracy, weekly minutes, and the Review tab update.
+5. **Log results** (on the timer card or under Needs logging; on the Today card too until midnight) → the dialog opens with the timer's minutes, not the plan estimate, even the next day. Saving clears the timer, and topic accuracy, weekly minutes, and the Review tab update. The next day the Today card moves on to **Start** for the next plan day, so log the finished day from the timer card or Needs logging first: Start replaces the waiting timer (step 7).
 6. Start a day, then finish its task from the Daily OS instead → within a few seconds the Dashboard's MCAT line moves on and `/mcat` shows that plan day as done. The timer card stops at the moment you finished, and **Log results** uses those minutes.
-7. With a finished day's timer still waiting, **Start** the next day → a toast gives the waiting timer's minutes (enter them when you log that day), and the new day gets its own timer. A timer left from a skipped day, or from **Nothing to log**, is replaced the same way instead of counting toward the new day.
+7. The next day, with a finished day's timer still waiting, press **Start** on the Today card → a toast gives the waiting timer's minutes, and the new day gets its own timer. **Log results** for the finished day then opens with the plan estimate, so enter the toast's minutes instead. A timer left from a skipped day, or from **Nothing to log**, is replaced the same way instead of counting toward the new day. (Until midnight the Today card stays on the day you finished, so this check needs the next day.)
 8. Log a day the morning after you finished it → the dialog says which day it counts toward, and your streak and that week's minutes include it.
 9. Reschedule a day → its task's due date in Tasks is the same calendar day (not the day before).
 10. AI Prompts drawer → the MCAT block matches the page (day, behind count, needs-logging count). Its weak topics leave out "Delay Until Coursework" topics.
 11. Days finished before this release with nothing to log → **Nothing to log** clears them.
 
-`/mcat/preview` (dev server only) shows every state with sample data if you want to compare.
+`/mcat/preview` (dev server only) shows the page's states with sample data if you want to compare. Its timer only runs as Study now, so it can't show a finished day's timer waiting to be logged.
 
 ## 6. Later: drop the legacy blob
 
