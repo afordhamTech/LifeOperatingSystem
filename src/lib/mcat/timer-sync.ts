@@ -118,15 +118,17 @@ async function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
  * Reads the saved timer, for when /mcat opens, comes back into view or back
  * online, and every MCAT_TIMER_POLL_MS while it stays in view. One read at a
  * time: a call while a read is under way does nothing, unless that read has
- * waited MCAT_TIMER_READ_GIVES_WAY_MS, in which case the new read replaces it
- * and the old one's answer is ignored.
+ * waited MCAT_TIMER_READ_GIVES_WAY_MS (or the clock was set back meanwhile),
+ * in which case the new read replaces it and the old one's answer is ignored.
  */
 export function createMcatTimerReader(sync: McatTimerSync, hooks: McatTimerReadHooks): () => Promise<void> {
   let latest = 0;
   let underWaySince: number | null = null;
   return async () => {
     const startedAt = hooks.now();
-    if (underWaySince !== null && startedAt - underWaySince < MCAT_TIMER_READ_GIVES_WAY_MS) return;
+    // A clock set back while a read hangs mustn't hold back every later read.
+    const waited = underWaySince === null ? null : startedAt - underWaySince;
+    if (waited !== null && waited >= 0 && waited < MCAT_TIMER_READ_GIVES_WAY_MS) return;
     const id = ++latest;
     underWaySince = startedAt;
     const live = () => id === latest && hooks.wanted();
@@ -151,10 +153,14 @@ export function createMcatTimerReader(sync: McatTimerSync, hooks: McatTimerReadH
           await settleWithin(hooks.reloadPlan(), MCAT_TIMER_RELOAD_WAIT_MS);
           if (!live()) return;
         } else {
-          // This same timer changed elsewhere, or no timer: this page's plan
-          // already has its day, so it shows at once and the days refresh
-          // alongside. Acting on it meanwhile is safe, while acting on the
-          // old copy would undo the other device's change.
+          // This same timer changed elsewhere, or no timer: it shows at once,
+          // because acting on the old copy would undo the other device's
+          // change. The plan days reload alongside. Until they land (about a
+          // second), an action judges the timer against the days from before
+          // the change. That matters only where the other device changed the
+          // timer's day too: Stop & log on a Study now session it just moved
+          // onto a day logs it ad hoc, and Start's toast for a timer whose day
+          // was just marked done there doesn't name that day (spec §15.6).
           void hooks.reloadPlan().catch(() => undefined);
         }
       }

@@ -336,4 +336,18 @@ describe("one read of the saved timer (fifth review)", () => {
     expect(p.log).toEqual(["fetch", "fetch", "finished"]);
     expect(p.state.timer).toBeNull();
   });
+
+  test("a clock set back while a read is stuck doesn't hold back the next read", async () => {
+    const p = page(null);
+    const stuck = p.read();
+    p.state.now -= 60 * 60_000; // the device's clock is corrected back an hour
+    const fresh = p.read();
+    expect(p.fetches).toHaveLength(2);
+    p.fetches[1].resolve(null);
+    await fresh;
+    p.fetches[0].resolve(phoneTimer);
+    await stuck;
+    expect(p.log).toEqual(["fetch", "fetch", "finished"]);
+    expect(p.state.timer).toBeNull();
+  });
 });
