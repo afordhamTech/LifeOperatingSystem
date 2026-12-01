@@ -41,7 +41,7 @@ import { MCAT_QUERY_ROOT, useMcatData } from "@/hooks/useMcatData";
 import { buildMcatPromptBlock } from "@/lib/mcat/prompt-export";
 import { calcNutritionStatus } from "@/lib/calculations";
 import type { PromptBuilderContext } from "@/lib/prompt-builders";
-import { LIFEEE_CONTEXT_INVALIDATE_EVENT, isMcatTaskChange } from "@/lib/prompt-context-events";
+import { isMcatTaskChange, LIFEEE_CONTEXT_INVALIDATE_EVENT, listenForOtherTabsChanges } from "@/lib/prompt-context-events";
 
 // Pages announce Lifeee writes with this event (persistence-runner, the MCAT
 // page, and Daily OS task saves), so the context re-fetches without a reload.
@@ -91,7 +91,12 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
       if (isMcatTaskChange(event)) void queryClient.invalidateQueries({ queryKey: [MCAT_QUERY_ROOT] });
     };
     window.addEventListener(LIFEEE_CONTEXT_INVALIDATE_EVENT, handler);
-    return () => window.removeEventListener(LIFEEE_CONTEXT_INVALIDATE_EVENT, handler);
+    // The same for a Daily OS save in another tab or window of the app.
+    const stopListening = listenForOtherTabsChanges();
+    return () => {
+      window.removeEventListener(LIFEEE_CONTEXT_INVALIDATE_EVENT, handler);
+      stopListening();
+    };
   }, [queryClient]);
 
   useEffect(() => {

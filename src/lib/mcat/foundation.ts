@@ -151,6 +151,12 @@ export type ActiveMcatSession = {
   isRunning: boolean;
   lastResumedAt: number | null;
   startedAt: number;
+  /**
+   * When the timer was last paused (wall clock), so a timer paused recently
+   * isn't taken for an old leftover. Null if it never paused; rows from older
+   * builds don't have it.
+   */
+  pausedAt?: number | null;
   /** The plan day this timer was started for, if any (spec §15.6). */
   occurrenceId?: string | null;
   /**
@@ -179,6 +185,7 @@ export function normalizeActiveMcatSession(value: unknown): ActiveMcatSession | 
     isRunning: session.isRunning,
     lastResumedAt: typeof session.lastResumedAt === "number" ? session.lastResumedAt : null,
     startedAt: typeof session.startedAt === "number" ? session.startedAt : Date.now(),
+    pausedAt: typeof session.pausedAt === "number" ? session.pausedAt : null,
     occurrenceId: typeof session.occurrenceId === "string" ? session.occurrenceId : null,
     detachedFrom: typeof session.detachedFrom === "string" ? session.detachedFrom : null,
   };
@@ -189,17 +196,24 @@ export function activeSessionElapsedMs(session: ActiveMcatSession, now = Date.no
   return session.elapsedMs + Math.max(0, now - session.lastResumedAt);
 }
 
-/** A study timer older than this is a leftover, not a session in progress. */
+/** A study timer untouched for longer than this is a leftover, not a session in progress. */
 export const STALE_ACTIVE_SESSION_MS = 24 * 60 * 60 * 1000;
 
+/** When the timer was last started, resumed or paused. */
+export function activeSessionLastUsedAt(session: ActiveMcatSession): number {
+  return Math.max(session.startedAt, session.lastResumedAt ?? 0, session.pausedAt ?? 0);
+}
+
 /**
- * True for a timer on no plan day that was started more than a day ago, such
- * as the one the retired MCAT page left behind. Nothing will log its minutes.
- * A timer on a plan day is never stale: a day finished and left for "log
- * later" keeps its minutes until it is logged, however late.
+ * True for a timer on no plan day that nobody has started, resumed or paused
+ * for more than a day, such as the one the retired MCAT page left behind.
+ * Nothing will log its minutes. A Study now session resumed the next evening
+ * is in use, so it counts from that resume, not from its first start. A timer
+ * on a plan day is never stale: a day finished and left for "log later" keeps
+ * its minutes until it is logged, however late.
  */
 export function isStaleActiveSession(session: ActiveMcatSession, now = Date.now()): boolean {
-  return !session.occurrenceId && now - session.startedAt > STALE_ACTIVE_SESSION_MS;
+  return !session.occurrenceId && now - activeSessionLastUsedAt(session) > STALE_ACTIVE_SESSION_MS;
 }
 
 const STUDY_NOW = new Set([

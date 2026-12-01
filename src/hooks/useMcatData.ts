@@ -16,6 +16,12 @@ export function mcatQueryKey(userId: string | null) {
 export type UseMcatDataOptions = {
   /** The page refetches on focus; the app-wide AI export does not (spec §15.8). */
   refetchOnWindowFocus?: boolean;
+  /**
+   * Refetch on this interval while the tab is visible. The page sets it while
+   * a plan day's timer runs, so a day finished on another device stops the
+   * clock within a minute instead of at the next focus or action.
+   */
+  refetchInterval?: number | false;
   hasActiveSession?: boolean;
 };
 
@@ -37,6 +43,7 @@ export function useMcatData(options: UseMcatDataOptions = {}) {
     staleTime: 60_000,
     retry: 1,
     refetchOnWindowFocus: options.refetchOnWindowFocus ?? true,
+    refetchInterval: options.refetchInterval ?? false,
   });
 
   const hasActiveSession = options.hasActiveSession ?? false;
