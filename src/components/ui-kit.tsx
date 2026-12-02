@@ -3,6 +3,7 @@ import { ChevronDown, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useUIMode } from "@/providers/UIModeContext";
+import { getEvidenceStateMeta, type EvidenceTone } from "@/lib/evidence-state";
 
 /**
  * Shared UI kit for Phase 2B compression. Minimal, reusable building blocks
@@ -313,6 +314,40 @@ export function StatusPill({
       )}
     >
       {children}
+    </span>
+  );
+}
+
+const EVIDENCE_TONE_CLASS: Record<EvidenceTone, string> = {
+  neutral: "border-border bg-muted/50 text-muted-foreground",
+  calm: "border-sky-200 bg-sky-50 text-sky-700",
+  positive: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  caution: "border-amber-200 bg-amber-50 text-amber-800",
+  attention: "border-orange-200 bg-orange-50 text-orange-800",
+};
+
+/**
+ * Evidence state (vision §XVI) in place of a score. Unknown and unassessed
+ * are neutral; no state uses the destructive colour.
+ */
+export function EvidenceStatePill({
+  state,
+  className,
+}: {
+  state: unknown;
+  className?: string;
+}) {
+  const meta = getEvidenceStateMeta(state);
+  return (
+    <span
+      title={meta.meaning}
+      className={cn(
+        "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
+        EVIDENCE_TONE_CLASS[meta.tone],
+        className,
+      )}
+    >
+      {meta.label}
     </span>
   );
 }
