@@ -30,8 +30,10 @@ import {
   EmptyStateCard,
   NextActionCard,
   PageDecisionHeader,
+  SegmentedModeTabs,
   StatusPill,
 } from "@/components/ui-kit";
+import StudyPipelinePanel from "@/components/StudyPipelinePanel";
 import {
   academicSliderColor,
   calculateAcademicPressure,
@@ -183,6 +185,7 @@ export default function AcademicsPage() {
   const [error, setError] = useState<string | null>(null);
   const remoteLoadedRef = useRef(false);
   const { syncStatus, setSyncStatus } = useSyncStatus("local");
+  const [mode, setMode] = useState<"study" | "deadlines">("study");
 
   useEffect(() => {
     let active = true;
@@ -365,12 +368,28 @@ export default function AcademicsPage() {
   return (
     <div className="space-y-6">
       <PageDecisionHeader
-        title="Academic Risk Control"
-        question="What academic item can hurt the week if it slips?"
+        title={mode === "study" ? "Study Pipeline" : "Academic Risk Control"}
+        question={
+          mode === "study"
+            ? "Track the studying itself: sessions, topics, retests and exams. Real progress is what you can do without AI."
+            : "What academic item can hurt the week if it slips?"
+        }
       >
-        <SyncBadge status={syncStatus} />
+        <SegmentedModeTabs
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "study", label: "Study pipeline" },
+            { value: "deadlines", label: "Deadlines" },
+          ]}
+        />
+        {mode === "deadlines" ? <SyncBadge status={syncStatus} /> : null}
       </PageDecisionHeader>
 
+      {mode === "study" ? (
+        <StudyPipelinePanel />
+      ) : (
+      <>
       <NextActionCard
         label="Academic pressure"
         title={`${academicPressure.category} · ${academicPressure.rawScore.toFixed(1)}`}
@@ -767,6 +786,8 @@ export default function AcademicsPage() {
 
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
