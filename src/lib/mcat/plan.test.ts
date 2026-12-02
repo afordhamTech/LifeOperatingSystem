@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test, vi } from "vitest";
 import {
   MCAT_PHASE_0_SOURCE,
   MCAT_PHASE_0_TEMPLATE_KEY,
   generateMcatPhase0Tasks,
-} from "@/lib/mcat-phase-0-template";
+} from "@/lib/mcat/phase-0-template";
 import { makeTask } from "@/lib/task-system";
 import {
   MCAT_ACTIVE_STUDY_SOURCE,
@@ -14,10 +14,11 @@ import {
   formatMcatAccuracyTrendLabel,
   generateMcatPhase0PlanOccurrences,
   getCurrentMcatQueueOccurrence,
+  moveMcatPlanOccurrenceQueue,
   skipMcatPlanOccurrenceQueue,
   startMcatPlanOccurrenceQueue,
   summarizeMcatPlanOccurrenceStatus,
-} from "@/lib/mcat-plan-occurrences";
+} from "@/lib/mcat/plan";
 
 const SEED = "2026-05-14";
 const TODAY = "2026-05-14";
@@ -296,5 +297,41 @@ describe("MCAT plan occurrence boundary", () => {
         trend: 5,
       }),
     ).toBe("+5% vs recent average");
+  });
+});
+
+describe("rescheduling and local dates (spec §14.1, §14.3)", () => {
+  test("moveMcatPlanOccurrenceQueue keeps the occurrence actionable on the new date", () => {
+    const occurrences = generateMcatPhase0PlanOccurrences("2026-06-01", {
+      today: "2026-06-01",
+      planInstanceId: "plan-1",
+    });
+    const target = occurrences[0];
+    const result = moveMcatPlanOccurrenceQueue({
+      occurrences,
+      occurrenceId: target.id,
+      plannedDate: "2026-06-15",
+    });
+    expect(result.occurrence.status).toBe("planned");
+    expect(result.occurrence.planned_date).toBe("2026-06-15");
+    expect(result.occurrence.moved_from_date).toBe(target.planned_date);
+  });
+
+  test("summarizeMcatPlanOccurrenceStatus defaults to the local calendar date, not UTC", () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    vi.useFakeTimers();
+    // 03:00 UTC on June 2 is still the evening of June 1 in Los Angeles.
+    vi.setSystemTime(new Date("2026-06-02T03:00:00Z"));
+    try {
+      const occurrences = generateMcatPhase0PlanOccurrences("2026-06-01", {
+        today: "2026-06-01",
+        planInstanceId: "plan-1",
+      });
+      expect(summarizeMcatPlanOccurrenceStatus(occurrences).currentPlannedDate).toBe("2026-06-01");
+    } finally {
+      vi.useRealTimers();
+      process.env.TZ = previousTz;
+    }
   });
 });

@@ -10,10 +10,8 @@ import {
   YAxis,
 } from "recharts";
 import { Circle, Loader2, Save } from "lucide-react";
-import StatusRing, {
-  getStatusColor,
-  getStatusLabel,
-} from "@/components/StatusRing";
+import StatusRing from "@/components/StatusRing";
+import { getStatusColor, getStatusLabel } from "@/lib/status-colors";
 import { SyncBadge } from "@/components/SyncBadge";
 import type { SleepLogRow } from "@/lib/supabase-types";
 import {

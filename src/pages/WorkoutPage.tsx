@@ -9,7 +9,8 @@ import {
   CartesianGrid,
 } from "recharts";
 import { AlertTriangle, Loader2, Plus, Save, Trash2 } from "lucide-react";
-import StatusRing, { getStatusColor } from "@/components/StatusRing";
+import StatusRing from "@/components/StatusRing";
+import { getStatusColor } from "@/lib/status-colors";
 import { SyncBadge } from "@/components/SyncBadge";
 import type { WorkoutLogRow } from "@/lib/supabase-types";
 import {
