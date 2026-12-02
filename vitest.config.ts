@@ -9,7 +9,11 @@ const ALL_TESTS = ["api/**/*.test.ts", "api/**/*.spec.ts", "src/**/*.test.ts", "
 // migration in beforeAll. Running several at once starved the fast unit
 // tests of CPU (a 20 ms pure test once hit the 5 s timeout), so they get
 // their own project and run one file at a time.
-const SQL_TESTS = ["src/lib/mcat/sql/**/*.test.ts", "src/lib/mcat/decompose-sql.test.ts"];
+const SQL_TESTS = [
+  "src/lib/mcat/sql/**/*.test.ts",
+  "src/lib/mcat/decompose-sql.test.ts",
+  "src/lib/sql/**/*.test.ts",
+];
 
 export default defineConfig({
   root: templateRoot,

@@ -22,6 +22,8 @@ const WeeklyReviewPage = lazy(() => import("@/pages/WeeklyReviewPage"));
 const ArchivePage = lazy(() => import("@/pages/ArchivePage"));
 const TaskCommandPage = lazy(() => import("@/pages/TaskCommandPage"));
 const CalendarPage = lazy(() => import("@/pages/CalendarPage"));
+const DirectionPage = lazy(() => import("@/pages/DirectionPage"));
+const DevelopmentPage = lazy(() => import("@/pages/DevelopmentPage"));
 // Dev-only sample-data preview of the MCAT control center; compiled out of production builds.
 const McatPreviewPage = import.meta.env.DEV ? lazy(() => import("@/pages/McatPreviewPage")) : null;
 
@@ -64,6 +66,8 @@ export default function App() {
       <Route path="/calendar" element={<LayoutWrapper><CalendarPage /></LayoutWrapper>} />
       <Route path="/weekly-review" element={<LayoutWrapper><WeeklyReviewPage /></LayoutWrapper>} />
       <Route path="/archive" element={<LayoutWrapper><ArchivePage /></LayoutWrapper>} />
+      <Route path="/direction" element={<LayoutWrapper><DirectionPage /></LayoutWrapper>} />
+      <Route path="/development" element={<LayoutWrapper><DevelopmentPage /></LayoutWrapper>} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

@@ -27,6 +27,8 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  Compass,
+  Sprout,
 } from "lucide-react";
 import { useState, useCallback, useEffect } from "react";
 import { useUIMode } from "@/providers/UIModeContext";
@@ -46,7 +48,15 @@ const navSections: NavSection[] = [
     ],
   },
   {
-    heading: "Wellness",
+    heading: "Direction",
+    collapsible: true,
+    items: [
+      { path: "/direction", label: "Direction", icon: Compass },
+      { path: "/development", label: "Development", icon: Sprout },
+    ],
+  },
+  {
+    heading: "Health",
     collapsible: true,
     items: [
       { path: "/sleep", label: "Sleep", icon: Moon },
@@ -56,22 +66,22 @@ const navSections: NavSection[] = [
     ],
   },
   {
-    heading: "Mind + School",
+    heading: "Craft",
     collapsible: true,
     items: [
       { path: "/academics", label: "Academics", icon: GraduationCap },
       { path: "/mcat", label: "MCAT", icon: FlaskConical },
+      { path: "/career", label: "Career", icon: Briefcase },
       { path: "/substance", label: "Depth & Learning", icon: Brain },
     ],
   },
   {
-    heading: "Direction",
+    heading: "Finance · People · Clarity",
     collapsible: true,
     items: [
-      { path: "/career", label: "Career", icon: Briefcase },
       { path: "/money", label: "Money", icon: Wallet },
-      { path: "/faith", label: "Faith", icon: BookOpen },
       { path: "/relationships", label: "Relationships", icon: Users },
+      { path: "/faith", label: "Faith", icon: BookOpen },
     ],
   },
 ];
