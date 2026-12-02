@@ -21,8 +21,10 @@ import {
   EMPTY_DIRECTION,
   LOCAL_DRAFT_USER,
   draftsOnly,
+  isDraftRow,
   mergeDirectionDrafts,
   removeById,
+  rollbackById,
   upsertById,
 } from "@/lib/direction-sync";
 
@@ -33,11 +35,46 @@ import {
  */
 let tabDrafts: DirectionData = EMPTY_DIRECTION;
 
+/**
+ * Drafts already uploaded to an account during a sign-in. Kept for the tab, so
+ * no page (including one mounted while the upload ran) treats them as drafts
+ * again and uploads them into a different account.
+ */
+const uploadedDraftIds = new Set<string>();
+
+/** The drafts in a snapshot that still need uploading. */
+function pendingDrafts(data: DirectionData): DirectionData {
+  const drafts = draftsOnly(data);
+  if (!uploadedDraftIds.size) return drafts;
+  const pending = <T extends { id: string }>(rows: T[]) =>
+    rows.filter(row => !uploadedDraftIds.has(row.id));
+  return {
+    ambitions: pending(drafts.ambitions),
+    experiments: pending(drafts.experiments),
+    evidence: pending(drafts.evidence),
+  };
+}
+
 const TABLE_KEY: Record<DirectionTable, keyof DirectionData> = {
   life_ambitions: "ambitions",
   capability_experiments: "experiments",
   capability_evidence: "evidence",
 };
+
+type DirectionKey = keyof DirectionData;
+type AnyRow = { id: string; user_id: string };
+
+function allRows(data: DirectionData): AnyRow[] {
+  return [...data.ambitions, ...data.experiments, ...data.evidence];
+}
+
+function rowsOf(data: DirectionData, key: DirectionKey): AnyRow[] {
+  return data[key] as AnyRow[];
+}
+
+function withRows(data: DirectionData, key: DirectionKey, rows: AnyRow[]): DirectionData {
+  return { ...data, [key]: rows };
+}
 
 /**
  * Ambitions, capability experiments and evidence notes for the Direction and
@@ -59,11 +96,13 @@ export function useDirectionData() {
   const [reloadKey, setReloadKey] = useState(0);
   const remoteLoadedRef = useRef(false);
   const dataRef = useRef<DirectionData>(tabDrafts);
+  /** The last version of each row the database confirmed, for rollbacks. */
+  const confirmedRef = useRef(new Map<string, AnyRow>());
 
   useEffect(() => {
     dataRef.current = data;
     // Only signed-out drafts outlive the page; saved rows are refetched.
-    tabDrafts = draftsOnly(data);
+    tabDrafts = pendingDrafts(data);
   }, [data]);
 
   useEffect(() => {
@@ -78,7 +117,8 @@ export function useDirectionData() {
       setSyncError(null);
       if (!hasSupabaseConfig || !userId) {
         // Signed out: keep only drafts, never a previous account's rows.
-        setData(current => draftsOnly(current));
+        confirmedRef.current = new Map();
+        setData(current => pendingDrafts(current));
         setSyncStatus(hasSupabaseConfig ? "waiting" : "local");
         return;
       }
@@ -88,15 +128,46 @@ export function useDirectionData() {
         if (!active) return;
         const { data: merged, upload } = mergeDirectionDrafts(
           remote,
-          draftsOnly(dataRef.current),
+          pendingDrafts(dataRef.current),
           userId
         );
+        // Once a step commits, its drafts belong to this account. Re-own them
+        // straight away, even if the load was cancelled or a later step
+        // fails, so they are never uploaded again (and never into another
+        // account, which RLS would reject on every retry).
+        const markUploaded = (key: DirectionKey, rows: readonly AnyRow[]) => {
+          const ids = new Set(rows.map(row => row.id));
+          if (!ids.size) return;
+          for (const id of ids) uploadedDraftIds.add(id);
+          const reown = (source: DirectionData) =>
+            withRows(
+              source,
+              key,
+              rowsOf(source, key).map(row =>
+                ids.has(row.id) && isDraftRow(row) ? { ...row, user_id: userId } : row
+              )
+            );
+          tabDrafts = pendingDrafts(tabDrafts);
+          setData(current =>
+            active
+              ? reown(current)
+              : withRows(
+                  current,
+                  key,
+                  rowsOf(current, key).filter(row => !(ids.has(row.id) && isDraftRow(row)))
+                )
+          );
+        };
         // Parents before children, so the owner-scoped foreign keys hold.
         await upsertAmbitions(userId, upload.ambitions);
+        markUploaded("ambitions", upload.ambitions);
         await upsertExperiments(userId, upload.experiments);
+        markUploaded("experiments", upload.experiments);
         await upsertEvidence(userId, upload.evidence);
+        markUploaded("evidence", upload.evidence);
         if (!active) return;
         tabDrafts = EMPTY_DIRECTION;
+        confirmedRef.current = new Map(allRows(merged).map(row => [row.id, row]));
         setData(merged);
         remoteLoadedRef.current = true;
         setRemoteReady(true);
@@ -146,73 +217,74 @@ export function useDirectionData() {
     [hasSupabaseConfig, setSyncError, setSyncStatus, userId]
   );
 
-  const saveAmbitions = useCallback(
-    async (rows: LifeAmbitionRow[]) => {
-      setData(current => ({
-        ...current,
-        ambitions: upsertById(current.ambitions, rows),
-      }));
-      const result = await persist(uid => upsertAmbitions(uid, rows));
-      const saved = result.data;
-      if (saved?.length) {
-        setData(current => ({
-          ...current,
-          ambitions: upsertById(current.ambitions, saved),
-        }));
+  /**
+   * Shows the change straight away, then saves it. If the save fails, the
+   * page goes back to what is actually stored, so it never shows a change
+   * that a reload would undo.
+   */
+  const saveRows = useCallback(
+    async <T extends AnyRow>(
+      key: DirectionKey,
+      rows: T[],
+      upsert: (uid: string, rows: T[]) => Promise<T[]>
+    ) => {
+      const attempted = new Map<string, AnyRow>(rows.map(row => [row.id, row]));
+      setData(current => withRows(current, key, upsertById(rowsOf(current, key), rows)));
+      const result = await persist(uid => upsert(uid, rows));
+      if (!result.ok) {
+        setData(current =>
+          withRows(
+            current,
+            key,
+            rollbackById(rowsOf(current, key), attempted, confirmedRef.current)
+          )
+        );
+        return false;
       }
-      return result.ok;
+      const saved = result.data;
+      if (userId) {
+        for (const row of saved?.length ? saved : rows) {
+          confirmedRef.current.set(row.id, row);
+        }
+      }
+      if (saved?.length) {
+        setData(current => withRows(current, key, upsertById(rowsOf(current, key), saved)));
+      }
+      return true;
     },
-    [persist]
+    [persist, userId]
+  );
+
+  const saveAmbitions = useCallback(
+    (rows: LifeAmbitionRow[]) => saveRows("ambitions", rows, upsertAmbitions),
+    [saveRows]
   );
 
   const saveExperiments = useCallback(
-    async (rows: CapabilityExperimentRow[]) => {
-      setData(current => ({
-        ...current,
-        experiments: upsertById(current.experiments, rows),
-      }));
-      const result = await persist(uid => upsertExperiments(uid, rows));
-      const saved = result.data;
-      if (saved?.length) {
-        setData(current => ({
-          ...current,
-          experiments: upsertById(current.experiments, saved),
-        }));
-      }
-      return result.ok;
-    },
-    [persist]
+    (rows: CapabilityExperimentRow[]) => saveRows("experiments", rows, upsertExperiments),
+    [saveRows]
   );
 
   const saveEvidence = useCallback(
-    async (rows: CapabilityEvidenceRow[]) => {
-      setData(current => ({
-        ...current,
-        evidence: upsertById(current.evidence, rows),
-      }));
-      const result = await persist(uid => upsertEvidence(uid, rows));
-      const saved = result.data;
-      if (saved?.length) {
-        setData(current => ({
-          ...current,
-          evidence: upsertById(current.evidence, saved),
-        }));
-      }
-      return result.ok;
-    },
-    [persist]
+    (rows: CapabilityEvidenceRow[]) => saveRows("evidence", rows, upsertEvidence),
+    [saveRows]
   );
 
   /**
    * Soft delete. The row leaves the page; the database keeps it archived.
    * An experiment's notes leave with it, so no note is left pointing at it.
+   * If the save fails, the row and its notes come back.
    */
   const archive = useCallback(
     async (table: DirectionTable, id: string) => {
       const key = TABLE_KEY[table];
+      const removed = rowsOf(dataRef.current, key).filter(row => row.id === id);
+      const removedNotes =
+        table === "capability_experiments"
+          ? dataRef.current.evidence.filter(row => row.experiment_id === id)
+          : [];
       setData(current => ({
-        ...current,
-        [key]: removeById(current[key] as { id: string }[], id),
+        ...withRows(current, key, removeById(rowsOf(current, key), id)),
         ...(table === "capability_experiments"
           ? { evidence: current.evidence.filter(row => row.experiment_id !== id) }
           : {}),
@@ -220,6 +292,32 @@ export function useDirectionData() {
       const result = await persist(uid =>
         archiveDirectionRow(table, uid, id, new Date().toISOString())
       );
+      if (!result.ok) {
+        // Put back what was removed, as last saved, unless it is back already.
+        const missing = <T extends AnyRow>(list: readonly T[], rows: readonly T[]) =>
+          rows
+            .filter(row => !list.some(existing => existing.id === row.id))
+            .map(row => (confirmedRef.current.get(row.id) as T | undefined) ?? row);
+        setData(current => {
+          const restored = withRows(
+            current,
+            key,
+            upsertById(rowsOf(current, key), missing(rowsOf(current, key), removed))
+          );
+          return removedNotes.length
+            ? {
+                ...restored,
+                evidence: upsertById(
+                  restored.evidence,
+                  missing(restored.evidence, removedNotes)
+                ),
+              }
+            : restored;
+        });
+      } else {
+        confirmedRef.current.delete(id);
+        for (const note of removedNotes) confirmedRef.current.delete(note.id);
+      }
       return result.ok;
     },
     [persist]

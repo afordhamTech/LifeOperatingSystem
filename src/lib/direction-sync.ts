@@ -37,6 +37,24 @@ export function removeById<T extends { id: string }>(
   return list.filter(row => row.id !== id);
 }
 
+/**
+ * Undoes an optimistic change after a failed save. Only rows that are still
+ * the exact objects this save wrote are touched (a later save of the same row
+ * wins): each goes back to its last saved version, or is removed if it was
+ * never saved.
+ */
+export function rollbackById<T extends { id: string }>(
+  list: readonly T[],
+  attempted: ReadonlyMap<string, T>,
+  confirmed: ReadonlyMap<string, T>
+): T[] {
+  return list.flatMap(row => {
+    if (attempted.get(row.id) !== row) return [row];
+    const saved = confirmed.get(row.id);
+    return saved ? [saved] : [];
+  });
+}
+
 export function isDraftRow(row: { user_id: string }): boolean {
   return row.user_id === LOCAL_DRAFT_USER;
 }

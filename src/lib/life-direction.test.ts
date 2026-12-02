@@ -9,6 +9,7 @@ import {
   keepAmbition,
   normalizeAmbitionDraft,
   reopenAmbition,
+  upcomingRevisitDate,
   validateAmbitionDraft,
   type AmbitionDraft,
   type LifeAmbitionRow,
@@ -23,6 +24,7 @@ import {
   experimentsForAmbition,
   groupEvidenceByExperiment,
   isReviewDue,
+  relinkExperimentsToRevision,
   shouldMentionConcentration,
   splitExperiments,
   updateExperimentRow,
@@ -248,12 +250,13 @@ describe("capability experiments", () => {
       },
       { nowIso: T1 }
     );
-    // Blank answers keep what was already recorded.
+    // A blank outcome keeps the last one; the "on your own" field starts
+    // filled in, so clearing it means it no longer holds.
     expect(completed).toMatchObject({
       status: "completed",
       evidence_state: "stable",
       outcome: "Told it twice",
-      independent_now: "Tell it without notes",
+      independent_now: null,
       review_on: null,
     });
     expect(
@@ -320,5 +323,30 @@ describe("capability experiments", () => {
   test("date keys add days across month and year ends", () => {
     expect(addDaysToDateKey("2026-12-25", 14)).toBe("2027-01-08");
     expect(addDaysToDateKey("2027-02-27", 2)).toBe("2027-03-01");
+  });
+});
+
+describe("revisions and revisit dates", () => {
+  test("a form keeps a revisit date still to come and blanks one already due", () => {
+    expect(upcomingRevisitDate("2027-03-01", "2026-12-02")).toBe("2027-03-01");
+    expect(upcomingRevisitDate("2026-12-02", "2026-12-02")).toBe("");
+    expect(upcomingRevisitDate("2026-11-20", "2026-12-02")).toBe("");
+    expect(upcomingRevisitDate(null, "2026-12-02")).toBe("");
+  });
+
+  test("running experiments follow a revised ambition; finished ones stay as history", () => {
+    const rows = [
+      experiment("running", { ambition_id: "old" }),
+      experiment("paused", { ambition_id: "old", status: "paused" }),
+      experiment("done", { ambition_id: "old", status: "completed" }),
+      experiment("archived", { ambition_id: "old", archived_at: T0 }),
+      experiment("other", { ambition_id: "elsewhere" }),
+    ];
+    const moved = relinkExperimentsToRevision(rows, "old", "new", { nowIso: T1 });
+    expect(moved.map(row => row.id)).toEqual(["running", "paused"]);
+    expect(moved.every(row => row.ambition_id === "new" && row.updated_at === T1)).toBe(true);
+    expect(experimentsForAmbition([...rows, ...moved], "new").map(row => row.id)).toEqual([
+      "running",
+    ]);
   });
 });

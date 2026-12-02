@@ -203,8 +203,11 @@ export function applyExperimentReview(
     evidence_state: isEvidenceState(review.evidence_state)
       ? review.evidence_state
       : row.evidence_state,
+    // The outcome field starts blank, so a blank answer keeps the last one.
+    // "What can you now do on your own?" starts filled in, so clearing it
+    // means it no longer holds.
     outcome: cleanText(review.outcome) ?? row.outcome,
-    independent_now: cleanText(review.independent_now) ?? row.independent_now,
+    independent_now: cleanText(review.independent_now),
     review_on: status === "active" ? cleanText(review.review_on) : null,
     updated_at: nowIso,
   };
@@ -332,6 +335,27 @@ export function groupEvidenceByExperiment(
 }
 
 /** Experiments linked to an ambition, for the read-only line on Direction. */
+/**
+ * When an ambition is revised, the experiments still running for it (in focus
+ * or paused) move to the new version. Finished ones stay with the version
+ * they served, as history.
+ */
+export function relinkExperimentsToRevision(
+  rows: readonly CapabilityExperimentRow[],
+  fromAmbitionId: string,
+  toAmbitionId: string,
+  { nowIso }: { nowIso: string }
+): CapabilityExperimentRow[] {
+  return rows
+    .filter(
+      row =>
+        isLive(row) &&
+        row.ambition_id === fromAmbitionId &&
+        (row.status === "active" || row.status === "paused")
+    )
+    .map(row => ({ ...row, ambition_id: toAmbitionId, updated_at: nowIso }));
+}
+
 export function experimentsForAmbition(
   rows: readonly CapabilityExperimentRow[],
   ambitionId: string

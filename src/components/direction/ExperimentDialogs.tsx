@@ -50,7 +50,7 @@ export function ExperimentEditorDialog({
   ambitions: LifeAmbitionRow[];
   mentionConcentration: boolean;
   onClose: () => void;
-  onSubmit: (draft: ExperimentDraft) => Promise<boolean>;
+  onSubmit: (draft: ExperimentDraft, rowId: string) => Promise<boolean>;
 }) {
   return (
     <Dialog open={request !== null} onOpenChange={open => !open && onClose()}>
@@ -84,7 +84,7 @@ function ExperimentEditorForm({
   ambitions: LifeAmbitionRow[];
   mentionConcentration: boolean;
   onClose: () => void;
-  onSubmit: (draft: ExperimentDraft) => Promise<boolean>;
+  onSubmit: (draft: ExperimentDraft, rowId: string) => Promise<boolean>;
 }) {
   const initial = request.mode === "edit" ? request.experiment : null;
   const [capability, setCapability] = useState<CapabilityKey>(
@@ -100,6 +100,8 @@ function ExperimentEditorForm({
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // One id per dialog, so saving again after a failure can't add a second row.
+  const [rowId] = useState(() => crypto.randomUUID());
 
   const activeAmbitions = ambitions.filter(
     row => row.status === "active" || row.id === initial?.ambition_id
@@ -129,7 +131,7 @@ function ExperimentEditorForm({
       return;
     }
     setSaving(true);
-    const ok = await onSubmit(draft);
+    const ok = await onSubmit(draft, rowId);
     setSaving(false);
     if (ok) onClose();
   }
@@ -298,7 +300,10 @@ export function EvidenceNoteDialog({
   experiment: CapabilityExperimentRow | null;
   today: string;
   onClose: () => void;
-  onSubmit: (input: { observedOn: string; note: string }) => Promise<boolean>;
+  onSubmit: (
+    input: { observedOn: string; note: string },
+    rowId: string
+  ) => Promise<boolean>;
 }) {
   return (
     <Dialog open={experiment !== null} onOpenChange={open => !open && onClose()}>
@@ -326,17 +331,21 @@ function EvidenceNoteForm({
   experiment: CapabilityExperimentRow;
   today: string;
   onClose: () => void;
-  onSubmit: (input: { observedOn: string; note: string }) => Promise<boolean>;
+  onSubmit: (
+    input: { observedOn: string; note: string },
+    rowId: string
+  ) => Promise<boolean>;
 }) {
   const [observedOn, setObservedOn] = useState(today);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [rowId] = useState(() => crypto.randomUUID());
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!note.trim() || !observedOn) return;
     setSaving(true);
-    const ok = await onSubmit({ observedOn, note });
+    const ok = await onSubmit({ observedOn, note }, rowId);
     setSaving(false);
     if (ok) onClose();
   }

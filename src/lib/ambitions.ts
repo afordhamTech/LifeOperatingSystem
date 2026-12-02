@@ -234,6 +234,18 @@ export function buildRevision(
   return { closed, next };
 }
 
+/**
+ * The revisit date a form should start with: a date still to come is kept,
+ * one that has already come (the reason it is being looked at) starts blank,
+ * so keeping or revising it doesn't make it due again straight away.
+ */
+export function upcomingRevisitDate(
+  revisitOn: string | null | undefined,
+  todayKey: string
+): string {
+  return revisitOn && revisitOn > todayKey ? revisitOn : "";
+}
+
 /** Conclude or set aside an ambition. A set-aside one may name a revisit date. */
 export function closeAmbition(
   row: LifeAmbitionRow,

@@ -34,7 +34,8 @@ import {
   type LifeAmbitionRow,
 } from "@/lib/ambitions";
 import { getCapabilityLabel } from "@/lib/capabilities";
-import { experimentsForAmbition } from "@/lib/development";
+import { experimentsForAmbition, relinkExperimentsToRevision } from "@/lib/development";
+import { toDateKey } from "@/lib/date-helpers";
 import {
   LIFE_DOMAINS,
   getLifeDomainLabel,
@@ -42,10 +43,6 @@ import {
 } from "@/lib/life-domains";
 import { formatDayLabel } from "@/lib/mcat/ui-format";
 import type { CapabilityExperimentRow } from "@/lib/development";
-
-function newId() {
-  return crypto.randomUUID();
-}
 
 function ambitionMeta(ambition: LifeAmbitionRow): string {
   const parts: string[] = [];
@@ -69,12 +66,16 @@ export default function DirectionPage() {
     [ambitions]
   );
 
-  async function submitEditor(draft: AmbitionDraft, closingNote: string | null) {
+  async function submitEditor(
+    draft: AmbitionDraft,
+    closingNote: string | null,
+    rowId: string
+  ) {
     if (!editor) return false;
     const nowIso = new Date().toISOString();
     if (editor.mode === "new") {
       return store.saveAmbitions([
-        createAmbitionRow(draft, { id: newId(), userId: store.ownerId, nowIso }),
+        createAmbitionRow(draft, { id: rowId, userId: store.ownerId, nowIso }),
       ]);
     }
     if (editor.mode === "edit") {
@@ -83,11 +84,18 @@ export default function DirectionPage() {
       ]);
     }
     const { closed, next } = buildRevision(editor.ambition, draft, {
-      id: newId(),
+      id: rowId,
       nowIso,
       closingNote,
     });
-    return store.saveAmbitions([closed, next]);
+    if (!(await store.saveAmbitions([closed, next]))) return false;
+    // Experiments still running for the old version now serve the new one.
+    const moved = relinkExperimentsToRevision(experiments, editor.ambition.id, next.id, {
+      nowIso,
+    });
+    // If moving them fails, the dialog stays open; saving again is safe
+    // because the new version keeps the same id.
+    return moved.length ? store.saveExperiments(moved) : true;
   }
 
   async function chooseReview(ambition: LifeAmbitionRow, choice: AmbitionReviewChoice) {
@@ -216,7 +224,7 @@ export default function DirectionPage() {
                     <p className="text-sm text-foreground">{ambition.statement}</p>
                     <p className="text-xs text-muted-foreground">
                       {getLifeDomainLabel(ambition.domain)} · {AMBITION_STATUS_LABELS[ambition.status]}{" "}
-                      {formatDayLabel(ambition.updated_at.slice(0, 10))}
+                      {formatDayLabel(toDateKey(new Date(ambition.updated_at)))}
                     </p>
                   </div>
                   {ambition.status !== "revised" ? (

@@ -20,7 +20,9 @@ import {
   type GoalType,
   type Horizon,
   type LifeAmbitionRow,
+  upcomingRevisitDate,
 } from "@/lib/ambitions";
+import { toDateKey } from "@/lib/date-helpers";
 import {
   LIFE_DOMAINS,
   getLifeDomain,
@@ -55,7 +57,8 @@ export function AmbitionEditorDialog({
   onClose: () => void;
   onSubmit: (
     draft: AmbitionDraft,
-    closingNote: string | null
+    closingNote: string | null,
+    rowId: string
   ) => Promise<boolean>;
 }) {
   return (
@@ -83,7 +86,8 @@ function AmbitionEditorForm({
   onClose: () => void;
   onSubmit: (
     draft: AmbitionDraft,
-    closingNote: string | null
+    closingNote: string | null,
+    rowId: string
   ) => Promise<boolean>;
 }) {
   const initial = request.mode === "new" ? null : request.ambition;
@@ -94,8 +98,16 @@ function AmbitionEditorForm({
   const [goalType, setGoalType] = useState<GoalType | "">(initial?.goal_type ?? "");
   const [horizon, setHorizon] = useState<Horizon | "">(initial?.horizon ?? "");
   const [why, setWhy] = useState(initial?.why ?? "");
-  const [revisitOn, setRevisitOn] = useState(initial?.revisit_on ?? "");
+  // A revision whose old date already came starts with no date, so the new
+  // version isn't due again the moment it is saved.
+  const [revisitOn, setRevisitOn] = useState(() =>
+    request.mode === "revise"
+      ? upcomingRevisitDate(initial?.revisit_on, toDateKey())
+      : (initial?.revisit_on ?? "")
+  );
   const [closingNote, setClosingNote] = useState("");
+  // One id per dialog, so saving again after a failure can't add a second row.
+  const [rowId] = useState(() => crypto.randomUUID());
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -116,7 +128,11 @@ function AmbitionEditorForm({
       return;
     }
     setSaving(true);
-    const ok = await onSubmit(draft, request.mode === "revise" ? closingNote : null);
+    const ok = await onSubmit(
+      draft,
+      request.mode === "revise" ? closingNote : null,
+      rowId
+    );
     setSaving(false);
     if (ok) onClose();
   }
@@ -337,7 +353,10 @@ function AmbitionReviewForm({
 }) {
   const [kind, setKind] = useState<AmbitionReviewChoice["kind"]>("keep");
   const [note, setNote] = useState("");
-  const [revisitOn, setRevisitOn] = useState("");
+  // A date still to come stays filled in, so "Keep it" doesn't erase it.
+  const [revisitOn, setRevisitOn] = useState(() =>
+    upcomingRevisitDate(ambition.revisit_on, toDateKey())
+  );
   const [saving, setSaving] = useState(false);
 
   async function submit(event: React.FormEvent) {

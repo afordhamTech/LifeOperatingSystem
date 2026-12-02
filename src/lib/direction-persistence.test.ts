@@ -269,4 +269,23 @@ describe("signed-out drafts", () => {
     expect(sync.upsertById([a], [b]).map(row => row.id)).toEqual([ID_A, ID_B]);
     expect(sync.removeById([a, b], ID_A).map(row => row.id)).toEqual([ID_B]);
   });
+
+  test("a failed save rolls back to the saved version, unless a later save replaced the row", () => {
+    const a = ambition(ID_A);
+    const b = ambition(ID_B);
+    const changedA = { ...a, statement: "Changed" };
+    const addedC = ambition(ID_C);
+    const confirmed = new Map([a, b].map(row => [row.id, row]));
+    const attempted = new Map([changedA, addedC].map(row => [row.id, row]));
+
+    const optimistic = sync.upsertById([a, b], [changedA, addedC]);
+    expect(sync.rollbackById(optimistic, attempted, confirmed)).toEqual([a, b]);
+
+    // A later save of A already replaced it: the failed save leaves it alone.
+    const newer = { ...a, statement: "Newer" };
+    const later = sync.upsertById(optimistic, [newer]);
+    expect(
+      sync.rollbackById(later, attempted, confirmed).map(row => row.statement)
+    ).toEqual(["Newer", b.statement]);
+  });
 });

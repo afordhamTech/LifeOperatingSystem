@@ -60,12 +60,12 @@ export default function DevelopmentPage() {
     [ambitions]
   );
 
-  async function submitEditor(draft: ExperimentDraft) {
+  async function submitEditor(draft: ExperimentDraft, rowId: string) {
     if (!editor) return false;
     const row =
       editor.mode === "new"
         ? createExperimentRow(draft, {
-            id: crypto.randomUUID(),
+            id: rowId,
             userId: store.ownerId,
             nowIso: nowIso(),
           })
@@ -73,12 +73,15 @@ export default function DevelopmentPage() {
     return store.saveExperiments([row]);
   }
 
-  async function submitNote(input: { observedOn: string; note: string }) {
+  async function submitNote(
+    input: { observedOn: string; note: string },
+    rowId: string
+  ) {
     if (!noting) return false;
     return store.saveEvidence([
       createEvidenceRow(
         { experimentId: noting.id, observedOn: input.observedOn, note: input.note },
-        { id: crypto.randomUUID(), userId: store.ownerId, nowIso: nowIso() }
+        { id: rowId, userId: store.ownerId, nowIso: nowIso() }
       ),
     ]);
   }
