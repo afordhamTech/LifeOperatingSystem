@@ -371,7 +371,7 @@ export default function AcademicsPage() {
         title={mode === "study" ? "Study Pipeline" : "Academic Risk Control"}
         question={
           mode === "study"
-            ? "Hedy, then Canvas, then one study doc per professor. Then prove it without AI."
+            ? "Track the studying itself: sessions, topics, retests and exams. Real progress is what you can do without AI."
             : "What academic item can hurt the week if it slips?"
         }
       >

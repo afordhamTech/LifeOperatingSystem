@@ -54,6 +54,8 @@ const doc: StudyDocRow = {
   id: "d1",
   title: "Unit 3 doc",
   unit: "Unit 3",
+  exam_id: null,
+  version: "v1",
   body: "…",
   source_ids: [],
   synthesized_at: null,
@@ -233,7 +235,7 @@ describe("buildStudyDocPrompt", () => {
     }),
   ];
 
-  it("puts the professor's emphasis first and scopes to the unit", () => {
+  it("orders sources by the hierarchy and scopes to the unit", () => {
     const prompt = buildStudyDocPrompt({
       course: { course_name: "BIOC 301", professor: "Dr. Lee" },
       sources,
@@ -248,8 +250,12 @@ describe("buildStudyDocPrompt", () => {
       ],
     });
     expect(prompt).toContain("BIOC 301, Unit 3, taught by Dr. Lee");
-    expect(prompt.indexOf("Know Michaelis-Menten cold")).toBeLessThan(
-      prompt.indexOf("Exam 2 objectives")
+    // Exam instructions (tier 01) before professor examples (02) before lecture (03).
+    expect(prompt.indexOf("Exam 2 objectives")).toBeLessThan(
+      prompt.indexOf("Lineweaver-Burk example")
+    );
+    expect(prompt.indexOf("Lineweaver-Burk example")).toBeLessThan(
+      prompt.indexOf("Know Michaelis-Menten cold")
     );
     expect(prompt).not.toContain("Unit 4 slides");
     expect(prompt).toContain("Inhibitor types");
@@ -260,7 +266,7 @@ describe("buildStudyDocPrompt", () => {
       course: { course_name: "CHEM 241", professor: null },
       sources: [],
     });
-    expect(prompt).toContain("(none yet)");
+    expect(prompt).toContain("(none supplied)");
     expect(prompt).toContain("taught by the professor");
   });
 });

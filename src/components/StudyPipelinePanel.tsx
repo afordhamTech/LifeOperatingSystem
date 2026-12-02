@@ -12,8 +12,19 @@ import { SyncBadge } from "@/components/SyncBadge";
 import {
   EmptyStateCard,
   NextActionCard,
+  SegmentedModeTabs,
   StatusPill,
 } from "@/components/ui-kit";
+import {
+  ExamsSection,
+  NextSessionSection,
+  SessionsSection,
+  TopicsSection,
+  type ExamForm,
+  type LevelChange,
+  type SessionForm,
+  type TopicForm,
+} from "@/components/study/StudyTrackingSections";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { toDateKey } from "@/lib/date-helpers";
@@ -40,6 +51,23 @@ import {
   type UnassistedAttemptRow,
 } from "@/lib/study-pipeline";
 import {
+  DOC_VERSIONS,
+  applyLevelChange,
+  validateLevelChange,
+  type DocVersion,
+  type StudyExamRow,
+  type StudySessionRow,
+  type StudyTopicEventRow,
+  type StudyTopicRow,
+} from "@/lib/study-tracking";
+import {
+  deleteStudyExam,
+  deleteStudySession,
+  deleteStudyTopic,
+  insertStudyTopicEvent,
+  upsertStudyExam,
+  upsertStudySession,
+  upsertStudyTopic,
   deleteStudyDoc,
   deleteStudySource,
   deleteUnassistedAttempt,
@@ -66,6 +94,17 @@ function stampRow<T extends object>(row: T, userId: string | null) {
     updated_at: now,
     ...row,
   };
+}
+
+/** Drops the server-owned fields before an upsert. */
+function toPayload<
+  T extends { user_id: string; created_at: string; updated_at: string },
+>(row: T): Omit<T, "user_id" | "created_at" | "updated_at"> {
+  const copy: Partial<T> = { ...row };
+  delete copy.user_id;
+  delete copy.created_at;
+  delete copy.updated_at;
+  return copy as Omit<T, "user_id" | "created_at" | "updated_at">;
 }
 
 type SourceForm = {
@@ -119,6 +158,13 @@ export default function StudyPipelinePanel() {
   const [sources, setSources] = useState<StudySourceRow[]>([]);
   const [docs, setDocs] = useState<StudyDocRow[]>([]);
   const [attempts, setAttempts] = useState<UnassistedAttemptRow[]>([]);
+  const [exams, setExams] = useState<StudyExamRow[]>([]);
+  const [sessions, setSessions] = useState<StudySessionRow[]>([]);
+  const [topics, setTopics] = useState<StudyTopicRow[]>([]);
+  const [topicEvents, setTopicEvents] = useState<StudyTopicEventRow[]>([]);
+  const [section, setSection] = useState<
+    "study" | "topics" | "exams" | "materials" | "without_ai"
+  >("study");
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [unitFilter, setUnitFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -159,6 +205,10 @@ export default function StudyPipelinePanel() {
         setSources(data.sources);
         setDocs(data.docs);
         setAttempts(data.attempts);
+        setExams(data.exams);
+        setSessions(data.sessions);
+        setTopics(data.topics);
+        setTopicEvents(data.topicEvents);
         setSelectedCourseId(current => current ?? data.courses[0]?.id ?? null);
         remoteLoadedRef.current = true;
         setNotice(null);
@@ -215,10 +265,28 @@ export default function StudyPipelinePanel() {
     () => attempts.filter(a => a.course_id === selectedCourseId),
     [attempts, selectedCourseId]
   );
-  const units = useMemo(
-    () => listUnits(courseSources, courseDocs, courseAttempts),
-    [courseSources, courseDocs, courseAttempts]
+  const courseExams = useMemo(
+    () =>
+      exams
+        .filter(e => e.course_id === selectedCourseId)
+        .sort((a, b) =>
+          (a.exam_date ?? "9999").localeCompare(b.exam_date ?? "9999")
+        ),
+    [exams, selectedCourseId]
   );
+  const courseSessions = useMemo(
+    () => sessions.filter(s => s.course_id === selectedCourseId),
+    [sessions, selectedCourseId]
+  );
+  const courseTopics = useMemo(
+    () => topics.filter(t => t.course_id === selectedCourseId),
+    [topics, selectedCourseId]
+  );
+  const units = useMemo(
+    () => listUnits(courseSources, courseDocs, courseAttempts, courseTopics),
+    [courseSources, courseDocs, courseAttempts, courseTopics]
+  );
+  const today = toDateKey(new Date());
   const scopedSources = useMemo(
     () => sourcesForUnit(courseSources, unitFilter || null),
     [courseSources, unitFilter]
@@ -302,13 +370,20 @@ export default function StudyPipelinePanel() {
     await persist(uid => deleteStudySource(uid, id));
   };
 
-  const saveDoc = async (title: string, body: string) => {
+  const saveDoc = async (
+    title: string,
+    body: string,
+    examId: string | null,
+    version: DocVersion
+  ) => {
     if (!course || !title.trim() || !body.trim()) return false;
     const row = stampRow(
       {
         course_id: course.id,
         title: title.trim(),
         unit: unitFilter || null,
+        exam_id: examId,
+        version,
         body: body.trim(),
         source_ids: scopedSources.map(s => s.id),
         synthesized_at: nowIso(),
@@ -322,6 +397,8 @@ export default function StudyPipelinePanel() {
         course_id: row.course_id,
         title: row.title,
         unit: row.unit,
+        exam_id: row.exam_id,
+        version: row.version,
         body: row.body,
         source_ids: row.source_ids,
         synthesized_at: row.synthesized_at,
@@ -384,6 +461,162 @@ export default function StudyPipelinePanel() {
   const removeAttempt = async (id: string) => {
     setAttempts(current => current.filter(a => a.id !== id));
     await persist(uid => deleteUnassistedAttempt(uid, id));
+  };
+
+  const addExam = async (form: ExamForm) => {
+    if (!course || !form.title.trim()) return false;
+    const row = stampRow(
+      {
+        course_id: course.id,
+        title: form.title.trim(),
+        exam_date: form.examDate || null,
+        format: form.format.trim() || null,
+        scope_confirmed: form.scopeConfirmed.trim() || null,
+        scope_excluded: form.scopeExcluded.trim() || null,
+        scope_unknown: form.scopeUnknown.trim() || null,
+        permitted_resources: form.permittedResources.trim() || null,
+        status: "upcoming" as const,
+        debrief: null,
+      },
+      userId
+    ) as StudyExamRow;
+    setExams(current => [...current, row]);
+    const payload = toPayload(row);
+    await persist(uid => upsertStudyExam(uid, payload));
+    return true;
+  };
+
+  const updateExam = async (
+    exam: StudyExamRow,
+    changes: Partial<StudyExamRow>
+  ) => {
+    const next = { ...exam, ...changes, updated_at: nowIso() };
+    setExams(current => current.map(e => (e.id === exam.id ? next : e)));
+    const payload = toPayload(next);
+    await persist(uid => upsertStudyExam(uid, payload));
+  };
+
+  const removeExam = async (id: string) => {
+    setExams(current => current.filter(e => e.id !== id));
+    const clear = <T extends { exam_id: string | null }>(rows: T[]) =>
+      rows.map(r => (r.exam_id === id ? { ...r, exam_id: null } : r));
+    setSessions(clear);
+    setTopics(clear);
+    setDocs(clear);
+    await persist(uid => deleteStudyExam(uid, id));
+  };
+
+  const logSession = async (form: SessionForm) => {
+    if (!course) return "Pick a course first.";
+    const count = (value: string) => {
+      const n = value.trim() === "" ? 0 : Number(value);
+      return Number.isInteger(n) && n >= 0 ? n : NaN;
+    };
+    const solved = count(form.solvedIndependently);
+    const hinted = count(form.solvedWithHints);
+    const explained = count(form.neededExplanation);
+    const minutes = form.minutes.trim() === "" ? null : count(form.minutes);
+    if (
+      [solved, hinted, explained].some(Number.isNaN) ||
+      Number.isNaN(minutes)
+    ) {
+      return "Counts and minutes must be whole numbers.";
+    }
+    if (!form.sessionDate) return "Pick the session date.";
+    const row = stampRow(
+      {
+        course_id: course.id,
+        exam_id: form.examId || null,
+        session_date: form.sessionDate,
+        minutes,
+        mode: form.mode,
+        ai_used: form.aiUsed,
+        doc_version: form.docVersion || null,
+        solved_independently: solved,
+        solved_with_hints: hinted,
+        needed_explanation: explained,
+        error_types: form.errorTypes,
+        continuation_record: form.continuationRecord.trim() || null,
+      },
+      userId
+    ) as StudySessionRow;
+    setSessions(current => [row, ...current]);
+    const payload = toPayload(row);
+    await persist(uid => upsertStudySession(uid, payload));
+    return null;
+  };
+
+  const removeSession = async (id: string) => {
+    setSessions(current => current.filter(s => s.id !== id));
+    setTopicEvents(current =>
+      current.map(e => (e.session_id === id ? { ...e, session_id: null } : e))
+    );
+    await persist(uid => deleteStudySession(uid, id));
+  };
+
+  const addTopic = async (form: TopicForm) => {
+    if (!course || !form.name.trim()) return false;
+    const row = stampRow(
+      {
+        course_id: course.id,
+        exam_id: form.examId || null,
+        name: form.name.trim(),
+        unit: form.unit.trim() || null,
+        mastery_level: 0 as const,
+        emphasized: form.emphasized,
+        prerequisite: form.prerequisite,
+        retest_on: null,
+        last_evidence_on: null,
+        notes: null,
+      },
+      userId
+    ) as StudyTopicRow;
+    setTopics(current => [...current, row]);
+    const payload = toPayload(row);
+    await persist(uid => upsertStudyTopic(uid, payload));
+    return true;
+  };
+
+  const changeTopicLevel = async (change: LevelChange) => {
+    const problem = validateLevelChange(
+      change.topic,
+      change.toLevel,
+      change.onDate
+    );
+    if (problem) return problem;
+    if (!change.onDate) return "Pick the date.";
+    const latestSession = courseSessions
+      .filter(s => s.session_date === change.onDate)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    const { topic: updates, event } = applyLevelChange(
+      change.topic,
+      change.toLevel,
+      change.onDate,
+      {
+        errorType: change.errorType,
+        note: change.note,
+        sessionId: latestSession?.id ?? null,
+      }
+    );
+    const nextTopic = { ...change.topic, ...updates, updated_at: nowIso() };
+    const eventRow = stampRow(event, userId) as StudyTopicEventRow;
+    setTopics(current =>
+      current.map(t => (t.id === nextTopic.id ? nextTopic : t))
+    );
+    setTopicEvents(current => [eventRow, ...current]);
+    const topicPayload = toPayload(nextTopic);
+    const eventPayload = toPayload(eventRow);
+    await persist(async uid => {
+      await upsertStudyTopic(uid, topicPayload);
+      return insertStudyTopicEvent(uid, eventPayload);
+    });
+    return null;
+  };
+
+  const removeTopic = async (id: string) => {
+    setTopics(current => current.filter(t => t.id !== id));
+    setTopicEvents(current => current.filter(e => e.topic_id !== id));
+    await persist(uid => deleteStudyTopic(uid, id));
   };
 
   const busy = isLoading || sessionLoading;
@@ -497,87 +730,157 @@ export default function StudyPipelinePanel() {
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[10px] uppercase tracking-wider text-[#6f685f]">
-              Unit
-            </span>
-            <select
-              className="input-dark w-auto max-w-xs"
-              value={unitFilter}
-              onChange={e => setUnitFilter(e.target.value)}
-            >
-              <option value="">Whole course</option>
-              {units.map(u => (
-                <option key={u} value={u}>
-                  {u}
-                </option>
-              ))}
-            </select>
-            <div className="flex flex-wrap gap-1">
-              {status.steps.map(step => (
-                <StatusPill
-                  key={step.stage}
-                  tone={step.done ? "good" : "neutral"}
-                >
-                  {step.done ? <Check size={10} className="mr-1" /> : null}
-                  {step.label}
-                </StatusPill>
-              ))}
+          <SegmentedModeTabs
+            className="max-w-full overflow-x-auto [&>button]:whitespace-nowrap"
+            value={section}
+            onChange={setSection}
+            options={[
+              { value: "study", label: "Study log" },
+              { value: "topics", label: "Topics & retests" },
+              { value: "exams", label: "Exams" },
+              { value: "materials", label: "Hedy · Canvas · Doc" },
+              { value: "without_ai", label: "Without AI" },
+            ]}
+          />
+
+          {section === "study" ? (
+            <>
+              <NextSessionSection
+                key={`next-${course.id}`}
+                course={course}
+                exams={courseExams}
+                topics={courseTopics}
+                sessions={courseSessions}
+                today={today}
+              />
+              <SessionsSection
+                key={`sessions-${course.id}`}
+                exams={courseExams}
+                sessions={courseSessions}
+                onLog={logSession}
+                onRemove={removeSession}
+              />
+            </>
+          ) : null}
+
+          {section === "topics" ? (
+            <TopicsSection
+              key={`topics-${course.id}`}
+              exams={courseExams}
+              topics={courseTopics}
+              events={topicEvents}
+              units={units}
+              today={today}
+              onAdd={addTopic}
+              onChangeLevel={changeTopicLevel}
+              onRemove={removeTopic}
+            />
+          ) : null}
+
+          {section === "exams" ? (
+            <ExamsSection
+              key={`exams-${course.id}`}
+              exams={courseExams}
+              sessions={courseSessions}
+              topics={courseTopics}
+              today={today}
+              onAdd={addExam}
+              onUpdate={updateExam}
+              onRemove={removeExam}
+            />
+          ) : null}
+
+          {section === "materials" || section === "without_ai" ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] uppercase tracking-wider text-[#6f685f]">
+                Unit
+              </span>
+              <select
+                className="input-dark w-auto max-w-xs"
+                value={unitFilter}
+                onChange={e => setUnitFilter(e.target.value)}
+              >
+                <option value="">Whole course</option>
+                {units.map(u => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+              <div className="flex flex-wrap gap-1">
+                {status.steps.map(step => (
+                  <StatusPill
+                    key={step.stage}
+                    tone={step.done ? "good" : "neutral"}
+                  >
+                    {step.done ? <Check size={10} className="mr-1" /> : null}
+                    {step.label}
+                  </StatusPill>
+                ))}
+              </div>
             </div>
-          </div>
+          ) : null}
 
-          <NextActionCard
-            label={`Next move · ${course.course_name}${unitFilter ? ` · ${unitFilter}` : ""}`}
-            title={status.nextMove}
-            tone="calm"
-          />
+          {section === "materials" ? (
+            <>
+              <NextActionCard
+                label={`Next move · ${course.course_name}${unitFilter ? ` · ${unitFilter}` : ""}`}
+                title={status.nextMove}
+                tone="calm"
+              />
 
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-            <SourceColumn
-              key={`hedy-${course.id}-${unitFilter}`}
-              step="01"
-              title="Hedy"
-              hint="What the professor said: lectures, explanations, examples, what they stressed. Paste from Hedy."
-              stage="hedy"
-              kinds={HEDY_KINDS}
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+                <SourceColumn
+                  key={`hedy-${course.id}-${unitFilter}`}
+                  step="01"
+                  title="Hedy"
+                  hint="What the professor said: lectures, explanations, examples, what they stressed. Paste from Hedy."
+                  stage="hedy"
+                  kinds={HEDY_KINDS}
+                  units={units}
+                  defaultUnit={unitFilter}
+                  sources={scopedSources.filter(s => s.stage === "hedy")}
+                  onAdd={form => addSource("hedy", form)}
+                  onRemove={removeSource}
+                />
+                <SourceColumn
+                  key={`canvas-${course.id}-${unitFilter}`}
+                  step="02"
+                  title="Canvas"
+                  hint="What the course assigns and tests: slides, assignments, quizzes, guides, practice, exam objectives."
+                  stage="canvas"
+                  kinds={CANVAS_KINDS}
+                  units={units}
+                  defaultUnit={unitFilter}
+                  sources={scopedSources.filter(s => s.stage === "canvas")}
+                  onAdd={form => addSource("canvas", form)}
+                  onRemove={removeSource}
+                />
+                <SynthesisColumn
+                  course={course}
+                  unit={unitFilter}
+                  sources={scopedSources}
+                  attempts={courseAttempts}
+                  exams={courseExams}
+                  topics={courseTopics}
+                  docs={inUnit(courseDocs)}
+                  onSave={saveDoc}
+                  onRemove={removeDoc}
+                />
+              </div>
+            </>
+          ) : null}
+
+          {section === "without_ai" ? (
+            <UnassistedSection
+              key={`unassisted-${course.id}-${unitFilter}`}
               units={units}
               defaultUnit={unitFilter}
-              sources={scopedSources.filter(s => s.stage === "hedy")}
-              onAdd={form => addSource("hedy", form)}
-              onRemove={removeSource}
+              attempts={inUnit(courseAttempts)}
+              onRecord={recordAttempt}
+              onRemove={removeAttempt}
             />
-            <SourceColumn
-              key={`canvas-${course.id}-${unitFilter}`}
-              step="02"
-              title="Canvas"
-              hint="What the course assigns and tests: slides, assignments, quizzes, guides, practice, exam objectives."
-              stage="canvas"
-              kinds={CANVAS_KINDS}
-              units={units}
-              defaultUnit={unitFilter}
-              sources={scopedSources.filter(s => s.stage === "canvas")}
-              onAdd={form => addSource("canvas", form)}
-              onRemove={removeSource}
-            />
-            <SynthesisColumn
-              course={course}
-              unit={unitFilter}
-              sources={scopedSources}
-              attempts={courseAttempts}
-              docs={inUnit(courseDocs)}
-              onSave={saveDoc}
-              onRemove={removeDoc}
-            />
-          </div>
-
-          <UnassistedSection
-            key={`unassisted-${course.id}-${unitFilter}`}
-            units={units}
-            defaultUnit={unitFilter}
-            attempts={inUnit(courseAttempts)}
-            onRecord={recordAttempt}
-            onRemove={removeAttempt}
-          />
+          ) : null}
         </>
       )}
     </div>
@@ -804,6 +1107,8 @@ function SynthesisColumn({
   unit,
   sources,
   attempts,
+  exams,
+  topics,
   docs,
   onSave,
   onRemove,
@@ -812,20 +1117,42 @@ function SynthesisColumn({
   unit: string;
   sources: StudySourceRow[];
   attempts: UnassistedAttemptRow[];
+  exams: StudyExamRow[];
+  topics: StudyTopicRow[];
   docs: StudyDocRow[];
-  onSave: (title: string, body: string) => Promise<boolean>;
+  onSave: (
+    title: string,
+    body: string,
+    examId: string | null,
+    version: DocVersion
+  ) => Promise<boolean>;
   onRemove: (id: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [examId, setExamId] = useState(
+    exams.find(e => e.status === "upcoming")?.id ?? ""
+  );
+  const [version, setVersion] = useState<DocVersion>("v1");
+  const exam = exams.find(e => e.id === examId) ?? null;
   const hedyCount = sources.filter(s => s.stage === "hedy").length;
   const canvasCount = sources.length - hedyCount;
   const prompt = useMemo(
     () =>
-      buildStudyDocPrompt({ course, sources, unit: unit || null, attempts }),
-    [course, sources, unit, attempts]
+      buildStudyDocPrompt({
+        course,
+        sources,
+        unit: unit || null,
+        attempts,
+        exam,
+        version,
+        weakTopics: topics.filter(
+          t => !examId || !t.exam_id || t.exam_id === examId
+        ),
+      }),
+    [course, sources, unit, attempts, exam, version, topics, examId]
   );
 
   const copy = async () => {
@@ -840,7 +1167,9 @@ function SynthesisColumn({
 
   const save = async () => {
     const fallbackTitle = `${course.course_name}${unit ? ` · ${unit}` : ""} study doc`;
-    if (await onSave(title.trim() || fallbackTitle, body)) {
+    if (
+      await onSave(title.trim() || fallbackTitle, body, examId || null, version)
+    ) {
       setTitle("");
       setBody("");
     }
@@ -855,6 +1184,32 @@ function SynthesisColumn({
       <div className="rounded-md bg-[#f0ebe2] px-3 py-2 text-xs text-[#6f685f]">
         Using {hedyCount} from Hedy and {canvasCount} from Canvas
         {unit ? ` in ${unit}` : ""}.
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <select
+          className="input-dark w-full"
+          value={examId}
+          onChange={e => setExamId(e.target.value)}
+        >
+          <option value="">No specific exam</option>
+          {exams.map(e => (
+            <option key={e.id} value={e.id}>
+              {e.title}
+            </option>
+          ))}
+        </select>
+        <select
+          className="input-dark w-full"
+          value={version}
+          onChange={e => setVersion(e.target.value as DocVersion)}
+          title={DOC_VERSIONS.find(v => v.value === version)?.detail}
+        >
+          {DOC_VERSIONS.map(v => (
+            <option key={v.value} value={v.value}>
+              {v.label}
+            </option>
+          ))}
+        </select>
       </div>
       <button
         type="button"
@@ -922,6 +1277,7 @@ function SynthesisColumn({
                     {doc.title}
                   </div>
                   <div className="text-[10px] text-[#8c8478]">
+                    {(doc.version ?? "v1").toUpperCase()} ·{" "}
                     {doc.unit ? `${doc.unit} · ` : ""}
                     built from {doc.source_ids.length} sources
                     {doc.synthesized_at

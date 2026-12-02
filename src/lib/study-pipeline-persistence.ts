@@ -6,6 +6,12 @@ import type {
   StudySourceRow,
   UnassistedAttemptRow,
 } from "@/lib/study-pipeline";
+import type {
+  StudyExamRow,
+  StudySessionRow,
+  StudyTopicEventRow,
+  StudyTopicRow,
+} from "@/lib/study-tracking";
 
 type Payload<T> = Omit<Partial<T>, "user_id" | "created_at" | "updated_at">;
 
@@ -30,7 +36,11 @@ type StudyTable =
   | "study_courses"
   | "study_sources"
   | "study_docs"
-  | "study_unassisted_attempts";
+  | "study_unassisted_attempts"
+  | "study_exams"
+  | "study_sessions"
+  | "study_topics"
+  | "study_topic_events";
 
 function requireSupabase() {
   if (!supabase) throw new Error("Supabase is not configured.");
@@ -68,13 +78,26 @@ export type StudyPipelineData = {
   sources: StudySourceRow[];
   docs: StudyDocRow[];
   attempts: UnassistedAttemptRow[];
+  exams: StudyExamRow[];
+  sessions: StudySessionRow[];
+  topics: StudyTopicRow[];
+  topicEvents: StudyTopicEventRow[];
 };
 
 export async function fetchStudyPipeline(
   userId: string
 ): Promise<StudyPipelineData> {
   const client = requireSupabase();
-  const [courses, sources, docs, attempts] = await Promise.all([
+  const [
+    courses,
+    sources,
+    docs,
+    attempts,
+    exams,
+    sessions,
+    topics,
+    topicEvents,
+  ] = await Promise.all([
     client
       .from("study_courses")
       .select("*")
@@ -97,9 +120,38 @@ export async function fetchStudyPipeline(
       .select("*")
       .eq("user_id", userId)
       .order("attempted_on", { ascending: false }),
+    client
+      .from("study_exams")
+      .select("*")
+      .eq("user_id", userId)
+      .order("exam_date", { ascending: true, nullsFirst: false }),
+    client
+      .from("study_sessions")
+      .select("*")
+      .eq("user_id", userId)
+      .order("session_date", { ascending: false }),
+    client
+      .from("study_topics")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true }),
+    client
+      .from("study_topic_events")
+      .select("*")
+      .eq("user_id", userId)
+      .order("happened_on", { ascending: false }),
   ]);
 
-  for (const result of [courses, sources, docs, attempts]) {
+  for (const result of [
+    courses,
+    sources,
+    docs,
+    attempts,
+    exams,
+    sessions,
+    topics,
+    topicEvents,
+  ]) {
     if (result.error) throw result.error;
   }
 
@@ -111,6 +163,13 @@ export async function fetchStudyPipeline(
       source_ids: Array.isArray(doc.source_ids) ? doc.source_ids : [],
     })),
     attempts: (attempts.data ?? []) as UnassistedAttemptRow[],
+    exams: (exams.data ?? []) as StudyExamRow[],
+    sessions: ((sessions.data ?? []) as StudySessionRow[]).map(row => ({
+      ...row,
+      error_types: Array.isArray(row.error_types) ? row.error_types : [],
+    })),
+    topics: (topics.data ?? []) as StudyTopicRow[],
+    topicEvents: (topicEvents.data ?? []) as StudyTopicEventRow[],
   };
 }
 
@@ -140,3 +199,34 @@ export const upsertUnassistedAttempt = (
   upsertRow<UnassistedAttemptRow>("study_unassisted_attempts", userId, payload);
 export const deleteUnassistedAttempt = (userId: string, id: string) =>
   deleteRow("study_unassisted_attempts", userId, id);
+
+export type StudyExamPayload = Payload<StudyExamRow> &
+  Pick<StudyExamRow, "course_id" | "title">;
+export type StudySessionPayload = Payload<StudySessionRow> &
+  Pick<StudySessionRow, "course_id" | "mode" | "session_date">;
+export type StudyTopicPayload = Payload<StudyTopicRow> &
+  Pick<StudyTopicRow, "course_id" | "name">;
+export type StudyTopicEventPayload = Payload<StudyTopicEventRow> &
+  Pick<StudyTopicEventRow, "topic_id" | "to_level" | "happened_on">;
+
+export const upsertStudyExam = (userId: string, payload: StudyExamPayload) =>
+  upsertRow<StudyExamRow>("study_exams", userId, payload);
+export const deleteStudyExam = (userId: string, id: string) =>
+  deleteRow("study_exams", userId, id);
+
+export const upsertStudySession = (
+  userId: string,
+  payload: StudySessionPayload
+) => upsertRow<StudySessionRow>("study_sessions", userId, payload);
+export const deleteStudySession = (userId: string, id: string) =>
+  deleteRow("study_sessions", userId, id);
+
+export const upsertStudyTopic = (userId: string, payload: StudyTopicPayload) =>
+  upsertRow<StudyTopicRow>("study_topics", userId, payload);
+export const deleteStudyTopic = (userId: string, id: string) =>
+  deleteRow("study_topics", userId, id);
+
+export const insertStudyTopicEvent = (
+  userId: string,
+  payload: StudyTopicEventPayload
+) => upsertRow<StudyTopicEventRow>("study_topic_events", userId, payload);

@@ -9,21 +9,45 @@
 // the raw result (correct / attempted, what broke down) and never folded
 // into a score.
 
+import {
+  MASTERY_LEVELS,
+  type DocVersion,
+  type StudyExamRow,
+  type StudyTopicRow,
+} from "./study-tracking";
+
 export type StudyStage = "hedy" | "canvas";
 
 export type HedyKind =
   | "lecture_capture"
   | "professor_explanation"
   | "example"
-  | "verbal_emphasis";
+  | "verbal_emphasis"
+  | "exam_announcement"
+  | "exclusion"
+  | "student_question"
+  | "professor_correction"
+  | "analogy"
+  | "terminology";
 
 export type CanvasKind =
+  | "syllabus"
+  | "module"
   | "slides"
   | "assignment"
+  | "homework"
   | "quiz"
+  | "practice_exam"
   | "study_guide"
   | "practice_problems"
-  | "exam_objectives";
+  | "exam_objectives"
+  | "announcement"
+  | "rubric"
+  | "lab"
+  | "instructor_feedback"
+  | "reading"
+  | "answer_key"
+  | "supplementary";
 
 export type StudySourceKind = HedyKind | CanvasKind;
 
@@ -32,16 +56,75 @@ export const HEDY_KINDS: { value: HedyKind; label: string }[] = [
   { value: "professor_explanation", label: "Professor explanation" },
   { value: "example", label: "Worked example" },
   { value: "verbal_emphasis", label: "Verbal emphasis" },
+  { value: "exam_announcement", label: "Verbal exam announcement" },
+  { value: "exclusion", label: "Explicit exclusion" },
+  { value: "student_question", label: "Student question" },
+  { value: "professor_correction", label: "Professor correction" },
+  { value: "analogy", label: "Analogy" },
+  { value: "terminology", label: "Terminology" },
 ];
 
 export const CANVAS_KINDS: { value: CanvasKind; label: string }[] = [
+  { value: "syllabus", label: "Syllabus" },
+  { value: "module", label: "Module" },
   { value: "slides", label: "Slides" },
   { value: "assignment", label: "Assignment" },
+  { value: "homework", label: "Homework" },
   { value: "quiz", label: "Quiz" },
+  { value: "practice_exam", label: "Practice exam" },
   { value: "study_guide", label: "Study guide" },
   { value: "practice_problems", label: "Practice problems" },
   { value: "exam_objectives", label: "Exam objectives" },
+  { value: "announcement", label: "Announcement" },
+  { value: "rubric", label: "Rubric" },
+  { value: "lab", label: "Lab exercise" },
+  { value: "instructor_feedback", label: "Instructor feedback" },
+  { value: "reading", label: "Assigned reading" },
+  { value: "answer_key", label: "Answer key" },
+  { value: "supplementary", label: "Supplementary" },
 ];
+
+/**
+ * Source hierarchy from the study system spec (§2): a conceptual priority
+ * order, not a score. 1 = explicit exam instructions ... 4 = course materials.
+ * (5 supporting references and 6 AI material are never stored as sources.)
+ */
+export const SOURCE_TIER: Record<StudySourceKind, 1 | 2 | 3 | 4> = {
+  exam_announcement: 1,
+  exclusion: 1,
+  exam_objectives: 1,
+  study_guide: 1,
+  syllabus: 1,
+  announcement: 1,
+  homework: 2,
+  assignment: 2,
+  quiz: 2,
+  practice_exam: 2,
+  practice_problems: 2,
+  example: 2,
+  answer_key: 2,
+  instructor_feedback: 2,
+  lecture_capture: 3,
+  professor_explanation: 3,
+  verbal_emphasis: 3,
+  student_question: 3,
+  professor_correction: 3,
+  analogy: 3,
+  terminology: 3,
+  module: 4,
+  slides: 4,
+  rubric: 4,
+  lab: 4,
+  reading: 4,
+  supplementary: 4,
+};
+
+export const SOURCE_TIER_LABELS: Record<1 | 2 | 3 | 4, string> = {
+  1: "01 Explicit examination instructions",
+  2: "02 Professor-provided problems and worked examples",
+  3: "03 Lecture instruction (Hedy)",
+  4: "04 Course materials (Canvas)",
+};
 
 const KIND_LABELS = new Map<string, string>(
   [...HEDY_KINDS, ...CANVAS_KINDS].map(kind => [kind.value, kind.label])
@@ -91,6 +174,8 @@ export type StudyDocRow = {
   course_id: string;
   title: string;
   unit: string | null;
+  exam_id: string | null;
+  version: DocVersion;
   body: string;
   source_ids: string[];
   synthesized_at: string | null;
@@ -332,30 +417,37 @@ function formatSource(source: StudySourceRow) {
 }
 
 /**
- * Builds the 03 synthesis prompt. Hedy material comes first and verbal
- * emphasis is called out, because what this professor says and stresses is
- * what decides the exam. Recent unassisted misses are included so the doc
- * targets real weak spots.
+ * Builds the 03 master study document prompt (spec §14). Sources are grouped
+ * by the §2 hierarchy so the AI weighs exam instructions over professor
+ * problems over lecture over course materials. Original wording is passed
+ * through untouched. Questions and solutions stay in the AI conversation;
+ * Life OS only supplies the material and the user's study history.
  */
 export function buildStudyDocPrompt(input: {
   course: Pick<StudyCourseRow, "course_name" | "professor">;
   sources: StudySourceRow[];
   unit?: string | null;
   attempts?: UnassistedAttemptRow[];
+  exam?: Pick<
+    StudyExamRow,
+    | "title"
+    | "exam_date"
+    | "format"
+    | "scope_confirmed"
+    | "scope_excluded"
+    | "scope_unknown"
+    | "permitted_resources"
+  > | null;
+  weakTopics?: Pick<StudyTopicRow, "name" | "mastery_level">[];
+  version?: DocVersion;
 }) {
   const unit = input.unit?.trim() || null;
   const scoped = sourcesForUnit(input.sources, unit);
-  const hedy = scoped.filter(s => s.stage === "hedy");
-  const emphasis = hedy.filter(s => s.kind === "verbal_emphasis");
-  const otherHedy = hedy.filter(s => s.kind !== "verbal_emphasis");
-  const canvas = scoped.filter(s => s.stage === "canvas");
-  const objectives = canvas.filter(s => s.kind === "exam_objectives");
-  const otherCanvas = canvas.filter(s => s.kind !== "exam_objectives");
-
   const professor = input.course.professor?.trim() || "the professor";
   const scope = unit
     ? `${input.course.course_name}, ${unit}`
     : input.course.course_name;
+  const version = input.version ?? "v1";
 
   const misses = (
     input.attempts
@@ -368,35 +460,65 @@ export function buildStudyDocPrompt(input: {
     .sort((a, b) => b.attempted_on.localeCompare(a.attempted_on))
     .slice(0, 5);
 
-  const section = (title: string, rows: StudySourceRow[]) =>
-    rows.length
-      ? `## ${title}\n${rows.map(formatSource).join("\n")}`
-      : `## ${title}\n(none yet)`;
+  const tiers = ([1, 2, 3, 4] as const).map(tier => {
+    const rows = scoped.filter(s => SOURCE_TIER[s.kind] === tier);
+    return rows.length
+      ? `## ${SOURCE_TIER_LABELS[tier]}\n${rows.map(formatSource).join("\n")}`
+      : `## ${SOURCE_TIER_LABELS[tier]}\n(none supplied)`;
+  });
+
+  const exam = input.exam;
+  const examLines = exam
+    ? [
+        "## Examination details I have recorded",
+        `- Exam: ${exam.title}${exam.exam_date ? ` on ${exam.exam_date}` : ""}${exam.format ? ` (${exam.format})` : ""}`,
+        `- Confirmed scope: ${exam.scope_confirmed?.trim() || "not recorded"}`,
+        `- Explicitly excluded: ${exam.scope_excluded?.trim() || "not recorded"}`,
+        `- Unknown / unresolved: ${exam.scope_unknown?.trim() || "not recorded"}`,
+        `- Permitted resources: ${exam.permitted_resources?.trim() || "not recorded"}`,
+      ]
+    : [];
+
+  const weak = (input.weakTopics ?? []).filter(t => t.mastery_level < 4);
 
   return [
-    `Build one study document for ${scope}, taught by ${professor}.`,
+    `Develop a comprehensive, professor-specific study document (${version.toUpperCase()}) for ${scope}, taught by ${professor}${exam ? `, for ${exam.title}` : ""}.`,
+    "",
+    "Use all supplied course materials below. Understand the course as a connected body of knowledge rather than a collection of isolated documents. Determine what I need to understand, remember, explain, distinguish, calculate, interpret, predict and independently apply.",
     "",
     "Rules:",
-    `- Teach it the way ${professor} teaches it. Use their wording, notation and examples before any textbook framing.`,
-    "- Anything the professor verbally emphasized is high priority. Mark it clearly.",
-    "- Map every exam objective to where it was covered in lecture and in Canvas. Flag any objective with no lecture coverage.",
-    "- Include the professor's worked examples step by step, then 3 to 5 new practice problems in the same style with answers in a separate section at the end.",
-    "- Do not invent content that is not supported by the material below. If something is unclear, list it under 'Questions to ask'.",
-    "- End with a short closed-book self-test I can do without AI.",
+    `- Prioritize ${professor}'s actual problems, examples, methods, terminology, explanations and explicitly communicated examination expectations. AI material supplements the professor; it never silently replaces them.`,
+    "- Weigh sources in this order: explicit exam instructions, professor-provided problems, lecture instruction (Hedy), course materials (Canvas), supporting references, AI-generated material.",
+    "- When sources disagree, keep the discrepancy visible and flag it. Do not pick an interpretation without saying so.",
+    "- Hedy is a transcript and may garble terms, equations, numbers, notation and diagram references. Cross-check those against Canvas and flag anything unverified.",
+    "- Preserve original professor-provided questions exactly (wording, values, diagrams, answer choices, conditions) with their source. Keep solutions in a separate section. Clearly label AI-generated practice as AI-generated.",
+    "- Label every claim about exam content as CONFIRMED, INFERRED or UNKNOWN. Never invent lecture statements, answer keys or exam questions.",
     "",
-    section("01 Hedy: what the professor stressed", emphasis),
+    "Structure:",
+    "- Part I Examination intelligence: date, format, confirmed chapters, objectives, included and excluded material, permitted resources, question types, professor guidance, emphasis, relevant past assignments and quizzes, unresolved coverage questions.",
+    "- Part II Conceptual architecture, organized by dependency: for each major concept give definition, mechanism, purpose, prerequisites, relationships, conditions, exceptions, representation, application, misconceptions and where the professor taught or assigned it.",
+    "- Part III Professor-provided problem bank: ID, original question, source, topic, secondary concepts, expected method, answer availability, difficulty, prerequisites. Solutions separate.",
+    "- Part IV Worked professor examples: the professor's reasoning sequence, intermediate steps, why that method, shortcuts and cautions.",
+    "- Part V Distinction tables for closely related concepts actually relevant to this course.",
+    "- Part VI Knowledge gaps: material referenced but not explained, missing diagrams, incomplete recordings, contradictions, unverified answer keys, unclear exam relevance.",
+    "- For key professor problems, build a learning sequence: conceptual foundation, method identification, independent solution, error analysis, controlled variation, reverse problem, transfer problem, delayed retest.",
     "",
-    section("01 Hedy: lectures, explanations and examples", otherHedy),
+    "Do not reduce this to a summary or generic study guide. An incomplete document that admits its gaps beats one that hides them.",
+    ...(examLines.length ? ["", ...examLines] : []),
     "",
-    section("02 Canvas: exam objectives", objectives),
-    "",
-    section(
-      "02 Canvas: slides, assignments, quizzes, guides and practice",
-      otherCanvas
-    ),
+    ...tiers.flatMap(t => [t, ""]),
+    ...(weak.length
+      ? [
+          "## Topics I can't yet do independently",
+          ...weak.map(
+            t =>
+              `- ${t.name}: ${MASTERY_LEVELS[t.mastery_level].label.toLowerCase()}`
+          ),
+          "",
+        ]
+      : []),
     ...(misses.length
       ? [
-          "",
           "## Where I broke down working without AI",
           ...misses.map(
             a =>
@@ -404,5 +526,9 @@ export function buildStudyDocPrompt(input: {
           ),
         ]
       : []),
-  ].join("\n");
+  ]
+    .join("\n")
+    .trimEnd();
 }
+
+export * from "./study-tracking";
