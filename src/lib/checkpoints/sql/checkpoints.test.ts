@@ -1,13 +1,11 @@
-// The checkpoint tables and the private-link function against real Postgres
-// (PGlite) with Supabase's roles: who can read what.
+// The checkpoint table against real Postgres (PGlite) with Supabase's roles:
+// who can read and change what.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createMcatTestDb, type McatTestDb } from "@/lib/mcat/sql/test-db";
 
 let t: McatTestDb;
 let owner: string;
 let other: string;
-const TOKEN = "tok_" + "a".repeat(40);
-const OTHER_TOKEN = "tok_" + "b".repeat(40);
 
 beforeAll(async () => {
   t = await createMcatTestDb();
@@ -19,21 +17,13 @@ afterAll(async () => {
   await t?.db.close();
 });
 
-async function insertCheckpoint(userId: string, thread: string, body: string, savedAt: string, archived = false) {
+async function insertCheckpoint(userId: string, thread: string, body: string, savedAt: string) {
   await t.asUser(userId);
   await t.db.query(
-    `insert into public.life_checkpoints (id, thread, body, saved_at, updated_at, archived_at)
-     values (gen_random_uuid(), $1, $2, $3, $3, $4)`,
-    [thread, body, savedAt, archived ? savedAt : null],
+    `insert into public.life_checkpoints (id, thread, body, saved_at, updated_at)
+     values (gen_random_uuid(), $1, $2, $3, $3)`,
+    [thread, body, savedAt],
   );
-}
-
-async function readLink(token: string | null) {
-  const { rows } = await t.db.query<{ result: { checkpoints: { thread: string; body: string }[] } | null }>(
-    "select public.life_checkpoints_for_link($1) as result",
-    [token],
-  );
-  return rows[0].result;
 }
 
 describe("life_checkpoints", () => {
@@ -54,12 +44,48 @@ describe("life_checkpoints", () => {
 
     const changed = await t.db.query("update public.life_checkpoints set body = 'hijack' where user_id = $1", [other]);
     expect(changed.affectedRows ?? 0).toBe(0);
+    const removed = await t.db.query("delete from public.life_checkpoints where user_id = $1", [other]);
+    expect(removed.affectedRows ?? 0).toBe(0);
+
+    await t.asUser(other);
+    const theirs = await t.db.query<{ body: string }>("select body from public.life_checkpoints");
+    expect(theirs.rows).toEqual([{ body: "someone else's" }]);
   });
 
-  test("signed-out callers can't touch the tables", async () => {
+  test("a save retried with the same id can't take over someone else's row", async () => {
+    await t.asUser(other);
+    const { rows } = await t.db.query<{ id: string }>("select id from public.life_checkpoints limit 1");
+    await t.asUser(owner);
+    await expect(
+      t.db.query(
+        `insert into public.life_checkpoints (id, thread, body) values ($1, 'x', 'mine now')
+         on conflict (id) do update set body = excluded.body`,
+        [rows[0].id],
+      ),
+    ).rejects.toThrow(/row-level security/);
+  });
+
+  test("signed-out callers have no access at all", async () => {
+    await t.asAdmin();
+    const { rows } = await t.db.query<Record<string, boolean>>(
+      `select has_table_privilege('anon', 'public.life_checkpoints', 'select') as sel,
+              has_table_privilege('anon', 'public.life_checkpoints', 'insert') as ins,
+              has_table_privilege('anon', 'public.life_checkpoints', 'update') as upd,
+              has_table_privilege('anon', 'public.life_checkpoints', 'delete') as del,
+              has_table_privilege('anon', 'public.life_checkpoints', 'truncate') as trn`,
+    );
+    expect(rows[0]).toEqual({ sel: false, ins: false, upd: false, del: false, trn: false });
     await t.asAnon();
     await expect(t.db.query("select * from public.life_checkpoints")).rejects.toThrow(/permission denied/);
-    await expect(t.db.query("select * from public.life_read_links")).rejects.toThrow(/permission denied/);
+  });
+
+  test("adds no functions, so nothing runs with elevated rights", async () => {
+    await t.asAdmin();
+    const { rows } = await t.db.query<{ n: number }>(
+      `select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname like 'life_checkpoint%'`,
+    );
+    expect(rows[0].n).toBe(0);
   });
 
   test("rejects empty bodies and unknown sources", async () => {
@@ -73,66 +99,16 @@ describe("life_checkpoints", () => {
       ),
     ).rejects.toThrow(/check constraint/);
   });
-});
 
-describe("life_read_links and life_checkpoints_for_link", () => {
-  test("a link holder reads the newest visible checkpoint per thread, and nothing of anyone else's", async () => {
-    await insertCheckpoint(owner, "MCAT", "CARS passage 5 next", "2026-12-15T09:00:00Z");
-    await insertCheckpoint(owner, "PHYS 210", "Torque 3 and 7", "2026-12-13T09:00:00Z");
-    await insertCheckpoint(owner, "Old course", "hidden", "2026-12-15T10:00:00Z", true);
-
-    await t.asUser(owner);
-    await t.db.query("insert into public.life_read_links (token) values ($1)", [TOKEN]);
-    await t.asUser(other);
-    await t.db.query("insert into public.life_read_links (token) values ($1)", [OTHER_TOKEN]);
-
-    await t.asAnon();
-    const result = await readLink(TOKEN);
-    expect(result?.checkpoints.map((c) => [c.thread, c.body])).toEqual([
-      ["MCAT", "CARS passage 5 next"],
-      ["PHYS 210", "Torque 3 and 7"],
-    ]);
-
+  test("deleting an account deletes its checkpoints", async () => {
+    const leaving = await t.createUser();
+    await insertCheckpoint(leaving, "General", "temporary", "2026-12-15T09:00:00Z");
     await t.asAdmin();
-    const stamp = await t.db.query<{ last_read_at: string | null }>(
-      "select last_read_at from public.life_read_links where user_id = $1",
-      [owner],
+    await t.db.query("delete from auth.users where id = $1", [leaving]);
+    const { rows } = await t.db.query<{ n: number }>(
+      "select count(*)::int as n from public.life_checkpoints where user_id = $1",
+      [leaving],
     );
-    expect(stamp.rows[0].last_read_at).not.toBeNull();
-  });
-
-  test("unknown, malformed and missing tokens return null", async () => {
-    await t.asAnon();
-    expect(await readLink("x".repeat(43))).toBeNull();
-    expect(await readLink("short")).toBeNull();
-    expect(await readLink("has spaces and more than thirty two characters")).toBeNull();
-    expect(await readLink(null)).toBeNull();
-  });
-
-  test("owners can't read or replace someone else's link, and can't edit their own in place", async () => {
-    await t.asUser(other);
-    const seen = await t.db.query("select token from public.life_read_links");
-    expect(seen.rows).toEqual([{ token: OTHER_TOKEN }]);
-    await expect(
-      t.db.query("insert into public.life_read_links (user_id, token) values ($1, $2)", [owner, "c".repeat(43)]),
-    ).rejects.toThrow(/row-level security|duplicate key/);
-    await expect(t.db.query("update public.life_read_links set token = $1", ["d".repeat(43)])).rejects.toThrow(
-      /permission denied/,
-    );
-  });
-
-  test("turning a link off stops it working", async () => {
-    await t.asUser(owner);
-    await t.db.query("delete from public.life_read_links where user_id = $1", [owner]);
-    await t.asAnon();
-    expect(await readLink(TOKEN)).toBeNull();
-  });
-
-  test("a working link with nothing saved returns an empty list, not null", async () => {
-    const fresh = await t.createUser();
-    await t.asUser(fresh);
-    await t.db.query("insert into public.life_read_links (token) values ($1)", ["e".repeat(43)]);
-    await t.asAnon();
-    expect(await readLink("e".repeat(43))).toEqual({ checkpoints: [] });
+    expect(rows[0].n).toBe(0);
   });
 });

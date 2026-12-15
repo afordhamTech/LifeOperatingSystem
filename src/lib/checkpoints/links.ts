@@ -38,8 +38,3 @@ export function readCaptureFragment(hash: string): string | null {
   }
   return text.trim() ? text : null;
 }
-
-/** The private read-only link for a token. */
-export function readLinkUrl(origin: string, token: string): string {
-  return `${origin.replace(/\/+$/, "")}/api/checkpoints/${token}`;
-}

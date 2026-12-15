@@ -1,17 +1,6 @@
 name = "life-operating-system-111"
 compatibility_date = "2026-05-05"
-# Only /api/checkpoints/* runs this script (the private checkpoint link);
-# everything else is the static app, served as before.
-main = "worker/index.ts"
 
 [assets]
 directory = "./dist/public"
-binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/checkpoints/*"]
-
-# Public by design: the same values ship in the app's own JavaScript. Row
-# Level Security and the link token decide what anyone can read.
-[vars]
-SUPABASE_URL = "https://yursaohmdczkhvvpddat.supabase.co"
-SUPABASE_PUBLISHABLE_KEY = "sb_publishable_WBvOTZtA11AzhdxhcW0ifg_A3-Gb56e"

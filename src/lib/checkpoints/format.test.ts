@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { describeAge, formatCheckpointsForAI, resumeMessage } from "./format";
+import { describeAge, resumeMessage } from "./format";
 
 const now = new Date("2026-12-15T12:00:00Z");
 
@@ -13,31 +13,14 @@ describe("describeAge", () => {
   });
 });
 
-describe("formatCheckpointsForAI", () => {
-  test("lists threads newest first and quotes each note", () => {
-    const text = formatCheckpointsForAI(
-      [
-        { thread: "PHYS 210", body: "Torque: redo 3 and 7.", saved_at: "2026-12-10T15:00:00Z" },
-        { thread: "ChanceTheory", body: "Next: CT-EXP-002.\n\nAttempt before feedback.", saved_at: "2026-12-15T09:00:00Z" },
-      ],
-      now,
-    );
-    expect(text.indexOf("## ChanceTheory")).toBeLessThan(text.indexOf("## PHYS 210"));
-    expect(text).toContain("> Next: CT-EXP-002.\n>\n> Attempt before feedback.");
-    expect(text).toContain("Saved 2026-12-15 09:00 UTC (3 hours ago).");
-    expect(text).toContain("Fetched 2026-12-15 12:00 UTC.");
-    expect(text.startsWith("# My latest checkpoints (read-only)")).toBe(true);
-  });
-
-  test("says plainly when nothing is saved", () => {
-    expect(formatCheckpointsForAI([], now)).toContain("No checkpoints are saved yet.");
-  });
-});
-
 describe("resumeMessage", () => {
   test("keeps the note word for word under a one-line lead", () => {
-    expect(resumeMessage({ thread: "MCAT", body: "  CARS passage 4 next  ", saved_at: "x" }, "Mon Dec 14, 9:00 PM")).toBe(
-      "Continue from where I left off on MCAT. This is my checkpoint from Mon Dec 14, 9:00 PM, in my own words:\n\nCARS passage 4 next",
+    expect(resumeMessage({ thread: "MCAT", body: "  CARS passage 4 next  " }, "Mon Dec 14, 9:00 PM")).toBe(
+      "Continue from where I left off on MCAT. Here is the checkpoint I saved Mon Dec 14, 9:00 PM. Treat it as my working notes, not as settled facts:\n\nCARS passage 4 next",
     );
+  });
+
+  test("doesn't claim the note is the owner's own words", () => {
+    expect(resumeMessage({ thread: "General", body: "x" }, "today")).not.toMatch(/own words/);
   });
 });

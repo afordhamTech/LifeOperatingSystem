@@ -6,9 +6,8 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 import { useCheckpoints } from "@/hooks/useCheckpoints";
 import { describeAge, resumeMessage } from "@/lib/checkpoints/format";
-import { chatGptUrl, claudeUrl, fitsInLink, readCaptureFragment, readLinkUrl } from "@/lib/checkpoints/links";
+import { chatGptUrl, claudeUrl, fitsInLink, readCaptureFragment } from "@/lib/checkpoints/links";
 import { latestPerThread, sortCheckpoints } from "@/lib/checkpoints/merge";
-import { fetchReadLink, replaceReadLink, turnOffReadLink, type ReadLink } from "@/lib/checkpoints/read-link";
 import type { CheckpointSnapshot, CheckpointStore } from "@/lib/checkpoints/store";
 import { guessThread, normalizeThread } from "@/lib/checkpoints/thread";
 import { GENERAL_THREAD, type StoredCheckpoint } from "@/lib/checkpoints/types";
@@ -185,9 +184,11 @@ function ResumeButtons({ item }: { item: StoredCheckpoint }) {
       <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => copyText(message)}>
         Copy
       </button>
-      {!inLink ? (
-        <p className="w-full text-xs text-muted-foreground">Long checkpoint: the chat opens empty, so paste it there.</p>
-      ) : null}
+      <p className="w-full text-xs text-muted-foreground">
+        {inLink
+          ? "Both buttons copy it too, so if the chat opens empty, just paste."
+          : "Long checkpoint: the chat opens empty, so paste it there."}
+      </p>
     </div>
   );
 }
@@ -308,112 +309,6 @@ function ThreadCard({
         </ol>
       ) : null}
     </article>
-  );
-}
-
-function ReadLinkPanel({
-  userId,
-  storage,
-  now,
-}: {
-  userId: string | null;
-  storage: CheckpointSnapshot["storage"];
-  now: Date;
-}) {
-  const [state, setState] = useState<{ status: "idle" | "loading" | "ready" | "error"; link: ReadLink | null; message?: string }>({
-    status: "idle",
-    link: null,
-  });
-  const [open, setOpen] = useState(false);
-  const usable = Boolean(userId) && storage !== "no-table" && storage !== "device";
-
-  useEffect(() => {
-    if (!open || !usable || state.status !== "idle") return;
-    setState({ status: "loading", link: null });
-    fetchReadLink().then(
-      (link) => setState({ status: "ready", link }),
-      (error: unknown) =>
-        setState({ status: "error", link: null, message: error instanceof Error ? error.message : "Couldn't check your link." }),
-    );
-  }, [open, usable, state.status]);
-
-  const url = state.link ? readLinkUrl(window.location.origin, state.link.token) : null;
-  const instruction = url
-    ? `Before we start, open ${url} and continue from my latest checkpoint for the thread we're working on.`
-    : "";
-
-  async function makeLink() {
-    if (!userId) return;
-    setState((previous) => ({ ...previous, status: "loading" }));
-    try {
-      setState({ status: "ready", link: await replaceReadLink(userId) });
-    } catch (error) {
-      setState({ status: "error", link: null, message: error instanceof Error ? error.message : "Couldn't make a link." });
-    }
-  }
-
-  async function turnOff() {
-    if (!userId) return;
-    setState((previous) => ({ ...previous, status: "loading" }));
-    try {
-      await turnOffReadLink(userId);
-      setState({ status: "ready", link: null });
-      toast("Link turned off. Anyone who had it can no longer read your checkpoints.");
-    } catch (error) {
-      setState((previous) => ({ ...previous, status: "error", message: error instanceof Error ? error.message : "Couldn't turn it off." }));
-    }
-  }
-
-  return (
-    <details className="card-surface p-4" onToggle={(event) => setOpen((event.target as HTMLDetailsElement).open)}>
-      <summary className="cursor-pointer text-sm font-semibold text-foreground">Private link for AI chats</summary>
-      <div className="mt-3 space-y-3 text-sm text-foreground">
-        <p className="text-muted-foreground">
-          A chat that can open web links reads your newest checkpoint from each of your 10 most recent threads, so you
-          don't paste anything. Nothing else is in it. Anyone who has the link can read those checkpoints, so keep it in
-          your own chats and turn it off whenever you like.
-        </p>
-        {!usable ? (
-          <p className="text-muted-foreground">
-            {userId ? "Available once account storage for checkpoints is switched on." : "Sign in to make a private link."}
-          </p>
-        ) : state.status === "loading" || state.status === "idle" ? (
-          <p className="text-muted-foreground">Checking…</p>
-        ) : state.status === "error" ? (
-          <p className="status-red">Couldn't reach your link settings: {state.message}</p>
-        ) : url && state.link ? (
-          <>
-            <p className="break-all rounded-lg bg-muted px-3 py-2 font-mono-data text-xs">{url}</p>
-            <p className="text-xs text-muted-foreground">
-              {state.link.last_read_at
-                ? `Last opened ${describeAge(new Date(state.link.last_read_at), now)}.`
-                : "Not opened yet. When a chat reads it, this line will say when."}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => copyText(url)}>
-                Copy link
-              </button>
-              <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => copyText(instruction)}>
-                Copy a line for your chat
-              </button>
-              <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={makeLink}>
-                Make a new link
-              </button>
-              <button type="button" className="rounded-xl px-3 py-1.5 text-xs font-semibold status-red hover:bg-rose-50" onClick={turnOff}>
-                Turn off
-              </button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              The line reads: “{instruction}” Paste it into a chat, or into the instructions of a chat that runs on a schedule.
-            </p>
-          </>
-        ) : (
-          <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={makeLink}>
-            Make a private link
-          </button>
-        )}
-      </div>
-    </details>
   );
 }
 
@@ -617,7 +512,6 @@ export default function ContinuePage() {
         ) : null}
       </section>
 
-      <ReadLinkPanel userId={userId} storage={snapshot.storage} now={now} />
       <PhoneSetup />
     </div>
   );

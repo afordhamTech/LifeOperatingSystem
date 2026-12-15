@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { chatGptUrl, claudeUrl, fitsInLink, readCaptureFragment, readLinkUrl } from "./links";
+import { chatGptUrl, claudeUrl, fitsInLink, readCaptureFragment } from "./links";
 
 describe("chat links", () => {
   test("carry a short message in the link", () => {
@@ -29,11 +29,5 @@ describe("readCaptureFragment", () => {
     expect(readCaptureFragment("#section-2")).toBeNull();
     expect(readCaptureFragment("#capture=%20%20")).toBeNull();
     expect(readCaptureFragment("#capture=%E0%A4%A")).toBeNull();
-  });
-});
-
-describe("readLinkUrl", () => {
-  test("builds the private link on the current site", () => {
-    expect(readLinkUrl("https://chancetheory.app/", "abc")).toBe("https://chancetheory.app/api/checkpoints/abc");
   });
 });
