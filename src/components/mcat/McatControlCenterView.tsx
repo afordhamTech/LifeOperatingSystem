@@ -5,6 +5,7 @@ import { CollapsibleSection, PageDecisionHeader } from "@/components/ui-kit";
 import { ActiveSessionCard } from "@/components/mcat/ActiveSessionCard";
 import { CarsTab } from "@/components/mcat/CarsTab";
 import { LogSessionDialog, type McatLogRequest } from "@/components/mcat/LogSessionDialog";
+import { McatPackets } from "@/components/mcat/McatPackets";
 import { NeedsLoggingPanel } from "@/components/mcat/NeedsLoggingPanel";
 import { MoveOccurrenceDialog, RestartPlanDialog, SkipOccurrenceDialog } from "@/components/mcat/PlanDayDialogs";
 import { PlanScheduleCard } from "@/components/mcat/PlanScheduleCard";
@@ -233,6 +234,8 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
         onChangeTopic={mcat.setTimerTopic}
         onLogFinishedDay={timerDay ? () => logPlanDay(timerDay) : undefined}
       />
+
+      <McatPackets />
 
       <NeedsLoggingPanel
         needsLogging={snapshot.needsLogging}
