@@ -1,48 +1,4 @@
-import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-
-export function HeroStat({
-  icon,
-  label,
-  value,
-  sub,
-  tone = "neutral",
-  progress,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  sub?: string;
-  tone?: "good" | "warn" | "muted" | "neutral";
-  progress?: number;
-}) {
-  const toneClass =
-    tone === "good"
-      ? "text-emerald-700 dark:text-emerald-300"
-      : tone === "warn"
-        ? "text-amber-700 dark:text-amber-300"
-        : tone === "muted"
-          ? "text-muted-foreground"
-          : "text-foreground";
-  return (
-    <div className="card-surface p-3">
-      <div className="flex items-center gap-1.5 text-muted-foreground">
-        <span className="text-primary">{icon}</span>
-        <span className="text-[10px] uppercase tracking-wider">{label}</span>
-      </div>
-      <div className={cn("mt-1.5 text-base font-semibold", toneClass)}>{value}</div>
-      {sub ? <div className="mt-0.5 text-[11px] text-muted-foreground">{sub}</div> : null}
-      {typeof progress === "number" ? (
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-          <div
-            className={cn("h-full rounded-full transition-all", progress >= 100 ? "bg-emerald-600" : "bg-primary")}
-            style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-          />
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 export function Metric({ label, value }: { label: string; value: string }) {
   return (

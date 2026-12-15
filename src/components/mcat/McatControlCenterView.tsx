@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, Clock, Flag, FlaskConical, Layers, RefreshCw, TrendingUp } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CollapsibleSection, PageDecisionHeader } from "@/components/ui-kit";
 import { ActiveSessionCard } from "@/components/mcat/ActiveSessionCard";
@@ -10,7 +10,6 @@ import { MoveOccurrenceDialog, RestartPlanDialog, SkipOccurrenceDialog } from "@
 import { PlanScheduleCard } from "@/components/mcat/PlanScheduleCard";
 import { PlanStateCard } from "@/components/mcat/PlanStateCard";
 import { PracticeTab } from "@/components/mcat/PracticeTab";
-import { HeroStat } from "@/components/mcat/primitives";
 import { ReviewTab } from "@/components/mcat/ReviewTab";
 import { RoadmapCard } from "@/components/mcat/RoadmapCard";
 import { StudyPanels } from "@/components/mcat/StudyPanels";
@@ -28,7 +27,6 @@ import { topicIdForOccurrence } from "@/lib/mcat/topic-map";
 import type { McatControlCenterSnapshot, McatControlCenterStatus } from "@/lib/mcat/types";
 import { cn } from "@/lib/utils";
 
-const DAILY_GOAL_MINUTES = 60;
 
 const STATUS_LABEL: Record<McatControlCenterStatus, string> = {
   unauthenticated: "Not signed in",
@@ -178,7 +176,6 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
   };
 
   const { summary } = insights;
-  const goalPct = Math.min(100, Math.round((insights.todayMinutes / DAILY_GOAL_MINUTES) * 100));
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
@@ -255,46 +252,12 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
         </CollapsibleSection>
       ) : null}
 
-      <CollapsibleSection title="Metrics" subtitle="Study pace, accuracy, CARS, and cards" defaultOpen={false}>
-        <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          <HeroStat
-            icon={<Flag size={14} />}
-            label="Streak"
-            value={`${snapshot.metrics.streak} day${snapshot.metrics.streak === 1 ? "" : "s"}`}
-            tone={snapshot.metrics.streak >= 3 ? "good" : snapshot.metrics.streak === 0 ? "muted" : "warn"}
-          />
-          <HeroStat
-            icon={<Clock size={14} />}
-            label="Today"
-            value={`${insights.todayMinutes} / ${DAILY_GOAL_MINUTES} min`}
-            tone={goalPct >= 100 ? "good" : goalPct >= 50 ? "warn" : "muted"}
-            progress={goalPct}
-          />
-          <HeroStat
-            icon={<TrendingUp size={14} />}
-            label="Week accuracy"
-            value={summary.questionsAttempted > 0 ? `${summary.accuracy}%` : "Not enough data yet"}
-          />
-          <HeroStat
-            icon={<FlaskConical size={14} />}
-            label="CARS this week"
-            value={`${summary.carsPassageCountThisWeek}`}
-            tone={summary.carsPassageCountThisWeek === 0 ? "warn" : "good"}
-          />
-          <HeroStat icon={<Layers size={14} />} label="Flashcards due" value={`${snapshot.metrics.flashcardsDue}`} />
-        </section>
-        <div className="mt-4">
-          <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
-            <span>Foundation</span>
-            <span>{snapshot.metrics.foundationProgressPct}% of topics started</span>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary transition-all duration-500"
-              style={{ width: `${snapshot.metrics.foundationProgressPct}%` }}
-            />
-          </div>
-        </div>
+      <CollapsibleSection title="Metrics" subtitle="CARS, flashcards and topics started" defaultOpen={false}>
+        <ul className="space-y-1 text-sm text-muted-foreground">
+          <li>CARS passages this week: {summary.carsPassageCountThisWeek}</li>
+          <li>Flashcards due: {snapshot.metrics.flashcardsDue}</li>
+          <li>Topics started: {snapshot.metrics.foundationProgressPct}%</li>
+        </ul>
       </CollapsibleSection>
 
       <CollapsibleSection title="Roadmap" subtitle="Phase gates and locked future phases" defaultOpen={false}>

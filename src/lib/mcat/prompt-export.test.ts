@@ -83,7 +83,25 @@ describe("prompt fillers", () => {
     expect(text).toMatch(/Questions attempted: 12/);
     expect(blankFields(text, [
       "Today's topic", "Current status", "Priority label", "Questions attempted", "Questions correct",
-      "Mistake types", "Confidence before", "Confidence after", "Notes",
+      "Mistake types", "Confidence after", "Notes",
     ])).toEqual([]);
+    // Confidence before is no longer asked for, so it appears only when an older session has it.
+    expect(text).not.toMatch(/Confidence before/);
+  });
+
+  test("the tutor prompt keeps an older session's confidence before", () => {
+    const topic = getSeedMcatTopics()[0];
+    const text = fillMcatTutorPrompt(
+      snap({
+        sessions: [{
+          id: "s", date: "2026-06-02", topicId: topic.id, minutes: 30, questionsAttempted: 5,
+          questionsCorrect: 4, confidenceBefore: 3, confidenceAfter: 6, mistakeTypes: [], notes: "",
+          flashcardsMade: 0, occurrenceId: null,
+        }],
+      }),
+      topic.id,
+    );
+    expect(text).toMatch(/Confidence before: 3\/10/);
+    expect(text).toMatch(/Confidence after: 6\/10/);
   });
 });

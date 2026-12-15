@@ -102,6 +102,8 @@ import {
   buildOneMoveVerdictSummary,
   parseOneMoveVerdict,
 } from "@/lib/one-move-verdict";
+import { describeSleepForContext } from "@/lib/sleep-log";
+import { describeWorkout } from "@/lib/workout-log";
 import {
   buildOneMoveFeedbackHistory,
   buildOneMoveFeedbackHistorySummary,
@@ -787,9 +789,7 @@ export default function Dashboard() {
         ignored: decisionLoop.ignoredToday,
         trustProtectors: decisionLoop.trustProtectors,
       }),
-      sleepSummary: state.sleepToday
-        ? `Readiness ${sleepScore.toFixed(1)}/10 · ${state.sleepToday.hours_slept ?? "—"}h slept · debt ${state.sleepToday.sleep_debt ?? "—"}h`
-        : undefined,
+      sleepSummary: state.sleepToday ? describeSleepForContext(state.sleepToday) : undefined,
       academicsSummary:
         topTask != null
           ? `Top academic: ${topTask.task_name} (${topTask.class_name}) · priority ${Number(topTask.priority_score ?? 0).toFixed(1)}`
@@ -800,9 +800,7 @@ export default function Dashboard() {
           : mcatLoaded
             ? `${mcatNextMove.title} — ${mcatNextMove.detail}`
             : undefined,
-      workoutSummary: state.workoutToday
-        ? `${state.workoutToday.workout_type} · ${Number(state.workoutToday.duration_minutes ?? 0)} min`
-        : undefined,
+      workoutSummary: state.workoutToday ? describeWorkout(state.workoutToday) : undefined,
       nutritionSummary: state.nutritionToday
         ? `${nutritionChecks}/4 checks · ${Number(state.nutritionToday.calories ?? 0)} cal · ${Number(state.nutritionToday.protein_g ?? 0)}g protein`
         : undefined,
@@ -848,7 +846,6 @@ export default function Dashboard() {
     operatingMode,
     planNotes,
     realityScore.recommendations,
-    sleepScore,
     state.nutritionToday,
     state.sleepToday,
     state.weeklyReview,
@@ -1725,42 +1722,46 @@ export default function Dashboard() {
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-[#25313c]">WORKOUT</span>
-              <div
-                className="w-2 h-2 rounded-full"
-                style={{ backgroundColor: getStatusColor(workoutScore) }}
-              />
+              {workoutScore > 0 ? (
+                <div
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: getStatusColor(workoutScore) }}
+                />
+              ) : null}
             </div>
-            <span
-              className="font-mono-data text-xs"
-              style={{ color: getStatusColor(workoutScore) }}
-            >
-              {workoutScore.toFixed(1)}/10
-            </span>
+            {/* Readiness is no longer recorded; older rows still have it. */}
+            {workoutScore > 0 ? (
+              <span
+                className="font-mono-data text-xs"
+                style={{ color: getStatusColor(workoutScore) }}
+              >
+                {workoutScore.toFixed(1)}/10
+              </span>
+            ) : null}
           </div>
           {state.workoutToday ? (
             <div>
               <div className="text-sm font-semibold text-[#25313c]">
-                {state.workoutToday.workout_type}
+                {state.workoutToday.workout_type ?? "Logged today"}
               </div>
-              <div className="text-xs text-[#6f685f] mt-1">
-                {Number(state.workoutToday.duration_minutes ?? 0)} min,{" "}
-                {rowExercises(state.workoutToday).length} exercises
-              </div>
+              {state.workoutToday.duration_minutes ? (
+                <div className="text-xs text-[#6f685f] mt-1">
+                  {state.workoutToday.duration_minutes} min
+                </div>
+              ) : null}
               <div className="mt-3 space-y-1 text-xs text-[#6f685f]">
                 {workoutExercises.map((exercise, index) => (
                   <div key={`${exercise.name ?? "exercise"}-${index}`}>
                     {exercise.name ?? "Exercise"}
                   </div>
                 ))}
-                {workoutExercises.length === 0 ? (
-                  <div>No exercises logged yet. Add the first lift or movement block from today.</div>
+                {workoutExercises.length === 0 && state.workoutToday.notes ? (
+                  <div>{state.workoutToday.notes}</div>
                 ) : null}
               </div>
             </div>
           ) : (
-            <div className="text-sm text-[#8c8478]">
-              No workout logged today. Add a session to see readiness trends.
-            </div>
+            <div className="text-sm text-[#8c8478]">No workout logged today.</div>
           )}
         </div>
 

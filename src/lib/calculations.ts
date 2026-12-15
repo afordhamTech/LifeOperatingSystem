@@ -45,33 +45,6 @@ export function calcAcademicPriority(
   return Math.round(priority * 100) / 100;
 }
 
-// ─── Workout Calculations ───
-export function calcTrainingReadiness(
-  sleepReadiness: number,
-  energy: number,
-  soreness: number,
-  pain: number,
-  motivation: number = 7
-) {
-  const sorenessRecovery = 10 - soreness;
-  const painSafety = 10 - pain;
-  const readiness =
-    sleepReadiness * 0.30 +
-    energy * 0.20 +
-    sorenessRecovery * 0.20 +
-    painSafety * 0.20 +
-    motivation * 0.10;
-  return Math.round(readiness * 100) / 100;
-}
-
-export function getWorkoutDecision(readiness: number, pain: number) {
-  if (pain > 6) return { decision: "STOP", label: "Stop — Pain too high", color: "#c97a73" as const };
-  if (readiness >= 8) return { decision: "FULL", label: "Full Workout", color: "#6a9a74" as const };
-  if (readiness >= 6.5) return { decision: "NORMAL", label: "Normal Day", color: "#6b87ae" as const };
-  if (readiness >= 5) return { decision: "LIGHT", label: "Light Day", color: "#c39a4e" as const };
-  return { decision: "RECOVERY", label: "Recovery Day", color: "#6b87ae" as const };
-}
-
 // ─── Nutrition Calculations ───
 export function calcNutritionStatus(
   caloriesEaten: number,

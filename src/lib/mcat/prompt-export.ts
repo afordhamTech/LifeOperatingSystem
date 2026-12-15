@@ -145,7 +145,8 @@ export function fillMcatTutorPrompt(snapshot: McatControlCenterSnapshot, topicId
     `Questions attempted: ${topic?.questionsAttempted ?? 0}`,
     `Questions correct: ${topic?.questionsCorrect ?? 0}`,
     `Mistake types: ${latest?.mistakeTypes.length ? latest.mistakeTypes.join(", ") : "none logged"}`,
-    `Confidence before: ${confidence(latest?.confidenceBefore)}`,
+    // No longer asked for; older sessions may still have it.
+    ...(latest?.confidenceBefore != null ? [`Confidence before: ${confidence(latest.confidenceBefore)}`] : []),
     `Confidence after: ${confidence(latest?.confidenceAfter)}`,
     `Notes: ${latest?.notes?.trim() || "none"}`,
     "",

@@ -37,6 +37,8 @@ import {
 } from "@/lib/today-decision-loop";
 import { aggregateExecutionStats } from "@/lib/execution-truth";
 import { buildPlanningSnapshot, summarizePlanningSnapshot } from "@/lib/planning-engine";
+import { describeSleepForContext } from "@/lib/sleep-log";
+import { describeWorkout } from "@/lib/workout-log";
 import { MCAT_QUERY_ROOT, useMcatData } from "@/hooks/useMcatData";
 import { buildMcatPromptBlock } from "@/lib/mcat/prompt-export";
 import { calcNutritionStatus } from "@/lib/calculations";
@@ -220,9 +222,7 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
       const planningSummary = summarizePlanningSnapshot(planningSnapshot);
 
       // ── Sleep ───────────────────────────────────────────────────────────
-      const sleepSummary = sleepRow
-        ? `Readiness ${Number(sleepRow.sleep_readiness ?? 0).toFixed(1)}/10 · ${sleepRow.hours_slept ?? "—"}h slept · debt ${sleepRow.sleep_debt ?? "—"}h · bedtime ${sleepRow.bedtime ?? "—"} · wake ${sleepRow.wake_time ?? "—"} · quality ${sleepRow.sleep_quality ?? "—"} · wake energy ${sleepRow.wake_energy ?? "—"}`
-        : undefined;
+      const sleepSummary = sleepRow ? describeSleepForContext(sleepRow) : undefined;
 
       // ── Academics ───────────────────────────────────────────────────────
       const topAcademic = academicTasks[0];
@@ -242,9 +242,7 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
       // MCAT comes from the shared control-center snapshot below (spec §5.4).
 
       // ── Workout ─────────────────────────────────────────────────────────
-      const workoutSummary = workoutRow
-        ? `${workoutRow.workout_type ?? "Workout"} · ${Number(workoutRow.duration_minutes ?? 0)} min · readiness ${Number(workoutRow.training_readiness ?? 0).toFixed(1)} · soreness ${workoutRow.soreness ?? "—"} · pain ${workoutRow.pain ?? "—"}`
-        : undefined;
+      const workoutSummary = workoutRow ? describeWorkout(workoutRow) : undefined;
 
       // ── Nutrition ───────────────────────────────────────────────────────
       let nutritionSummary: string | undefined;

@@ -7,11 +7,3 @@ export function getStatusColor(score: number): string {
   if (score >= 4.5) return "#6b87ae";
   return "#c97a73";
 }
-
-export function getStatusLabel(score: number): string {
-  if (score <= 0) return "No Data";
-  if (score >= 8) return "Good";
-  if (score >= 6.5) return "Caution";
-  if (score >= 4.5) return "Needs Attention";
-  return "Critical";
-}
