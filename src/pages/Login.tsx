@@ -78,7 +78,11 @@ export default function Login() {
     const { data, error: authError } =
       mode === "sign-in"
         ? await supabase.auth.signInWithPassword(credentials)
-        : await supabase.auth.signUp(credentials);
+        : await supabase.auth.signUp({
+            ...credentials,
+            // Send the confirmation link back to this site, like the magic link.
+            options: { emailRedirectTo: window.location.origin },
+          });
 
     setIsSubmitting(false);
 
@@ -144,34 +148,45 @@ export default function Login() {
         <CardContent className="space-y-4">
           {hasSupabaseConfig ? (
             <>
-              <div className="space-y-3">
-                <Input
-                  type="email"
-                  placeholder="Email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  autoComplete="email"
-                />
-                <Input
-                  type="password"
-                  placeholder="Password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
-                />
-              </div>
-
-              {error && <p className="text-sm text-destructive">{error}</p>}
-              {message && <p className="text-sm text-muted-foreground">{message}</p>}
-
-              <Button
-                className="w-full"
-                size="lg"
-                disabled={isSubmitting || !email.trim() || !password}
-                onClick={() => void handlePasswordAuth()}
+              {/* A real form, so Enter or the phone keyboard's Go key signs in
+                  and password managers recognise the sign-in fields. */}
+              <form
+                className="space-y-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (isSubmitting || !email.trim() || !password) return;
+                  void handlePasswordAuth();
+                }}
               >
-                {isSubmitting ? "Working..." : mode === "sign-in" ? "Sign in" : "Create account"}
-              </Button>
+                <div className="space-y-3">
+                  <Input
+                    type="email"
+                    placeholder="Email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    autoComplete="email"
+                  />
+                  <Input
+                    type="password"
+                    placeholder="Password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
+                  />
+                </div>
+
+                {error && <p className="text-sm text-destructive">{error}</p>}
+                {message && <p className="text-sm text-muted-foreground">{message}</p>}
+
+                <Button
+                  type="submit"
+                  className="w-full"
+                  size="lg"
+                  disabled={isSubmitting || !email.trim() || !password}
+                >
+                  {isSubmitting ? "Working..." : mode === "sign-in" ? "Sign in" : "Create account"}
+                </Button>
+              </form>
 
               <div className="grid grid-cols-2 gap-2">
                 <Button
