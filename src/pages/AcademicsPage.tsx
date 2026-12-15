@@ -13,7 +13,7 @@ import { AlertTriangle, Loader2, Plus, Trash2 } from "lucide-react";
 import { SyncBadge } from "@/components/SyncBadge";
 import type { AcademicTaskRow } from "@/lib/supabase-types";
 import { calculateAcademicPriorityScore } from "@/lib/life-scoring";
-import { toDateKey } from "@/lib/date-helpers";
+import { daysBetweenKeys, toDateKey } from "@/lib/date-helpers";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { getStatusColor } from "@/lib/status-colors";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
@@ -70,11 +70,22 @@ function createDefaultForm(): AcademicTaskForm {
   };
 }
 
+// Calendar days from today to a due date. Due dates are day keys or UTC
+// midnight of the chosen day, so compare the day itself, not the instant.
+function daysUntilDue(dueDate: string) {
+  const days = daysBetweenKeys(toDateKey(), dueDate.slice(0, 10));
+  return Number.isFinite(days) ? days : 30;
+}
+
+function dueLabel(daysUntil: number) {
+  if (daysUntil < 0) return daysUntil === -1 ? "1 day overdue" : `${-daysUntil} days overdue`;
+  if (daysUntil === 0) return "Due today";
+  if (daysUntil === 1) return "Due tomorrow";
+  return `${daysUntil} days`;
+}
+
 function estimateUrgency(dueDate: string) {
-  const daysUntilDue = Math.ceil(
-    (new Date(dueDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24),
-  );
-  return Math.max(1, Math.min(10, 10 - daysUntilDue));
+  return Math.max(1, Math.min(10, 10 - daysUntilDue(dueDate)));
 }
 
 function formToRowDraft(form: AcademicTaskForm, userId: string) {
@@ -624,10 +635,7 @@ export default function AcademicsPage() {
             <div className="space-y-1">
               {sortedTasks.map((task) => {
                 const score = Number(task.priority_score ?? 0);
-                const daysUntil = Math.ceil(
-                  (new Date(task.due_date).getTime() - new Date().getTime()) /
-                    (1000 * 60 * 60 * 24),
-                );
+                const daysUntil = daysUntilDue(task.due_date);
                 return (
                   <div
                     key={task.id}
@@ -673,11 +681,7 @@ export default function AcademicsPage() {
                           {task.class_name}
                         </span>
                         <span className="text-[10px] text-[#6f685f]">
-                          {daysUntil <= 0
-                            ? "Due today"
-                            : daysUntil === 1
-                              ? "1 day left"
-                              : `${daysUntil} days`}
+                          {task.status === "completed" ? "Done" : dueLabel(daysUntil)}
                         </span>
                         <span className="text-[10px] text-[#6f685f]">
                           {Number(task.estimated_hours ?? 0)}h

@@ -30,6 +30,7 @@ import {
 } from "@/lib/mcat/plan";
 import { notifyLifeeeDataChanged } from "@/lib/prompt-context-events";
 import { supabase } from "@/lib/supabase-client";
+import { toDateKey } from "@/lib/date-helpers";
 
 export type LifeeeSyncStatus =
   | "loading"
@@ -1246,7 +1247,7 @@ export function anchorToRow(userId: string, anchor: CalendarAnchor) {
 }
 
 export function rowToAnchor(row: CalendarAnchorRow): CalendarAnchor {
-  const date = row.date ?? dateKeyFromTimestamp(row.start_time) ?? new Date().toISOString().slice(0, 10);
+  const date = row.date ?? dateKeyFromTimestamp(row.start_time) ?? toDateKey();
   return {
     id: row.id,
     title: row.title,
@@ -1333,7 +1334,7 @@ export function timeBlockToRow(userId: string, block: TimeBlock) {
 }
 
 export function rowToTimeBlock(row: TimeBlockRow): TimeBlock {
-  const date = row.date ?? dateKeyFromTimestamp(row.start_time) ?? new Date().toISOString().slice(0, 10);
+  const date = row.date ?? dateKeyFromTimestamp(row.start_time) ?? toDateKey();
   return {
     id: row.id,
     title: row.title,

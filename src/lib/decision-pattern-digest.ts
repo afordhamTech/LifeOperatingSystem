@@ -9,6 +9,7 @@ import {
   normalizeDecisionText,
   type OutcomeSentiment,
 } from "@/lib/decision-outcome-feedback";
+import { toDateKey } from "@/lib/date-helpers";
 
 export type RecurringDecisionTitle = {
   title: string;
@@ -58,7 +59,7 @@ export function buildDecisionPatternDigest(
   decisions: DecisionLog[],
   weekStart: string,
   weekEnd: string,
-  today: string = new Date().toISOString().slice(0, 10),
+  today: string = toDateKey(),
 ): DecisionPatternDigest {
   const priorWeekStart = shiftDate(weekStart, -7);
   const priorWeekEnd = shiftDate(weekStart, -1);

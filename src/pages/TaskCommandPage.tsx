@@ -63,6 +63,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { useToday } from "@/hooks/useToday";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import {
   fetchUniversalTasks,
@@ -118,7 +119,7 @@ export default function TaskCommandPage() {
   const saveSequenceRef = useRef(0);
   const [syncStatus, setSyncStatus] = useState<LifeeeSyncStatus>("local");
   const [syncError, setSyncError] = useState<string | null>(null);
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const today = useToday();
   const [draft, setDraft] = useState({
     title: "",
     description: "",

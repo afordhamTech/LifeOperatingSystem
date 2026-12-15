@@ -8,6 +8,7 @@ import {
   type Task,
   type DayPlan,
 } from "@/lib/task-system";
+import { toDateKey } from "@/lib/date-helpers";
 
 export const ANCHOR_CATEGORIES = [
   "Academic",
@@ -180,7 +181,7 @@ function normalizeTimeBlock(raw: Partial<TimeBlock>, index = 0): TimeBlock {
   return {
     id: raw.id ?? createCalendarId(`tb${index}`),
     title: raw.title?.trim() || "Untitled block",
-    date: raw.date ?? new Date().toISOString().slice(0, 10),
+    date: raw.date ?? toDateKey(),
     start_time: start,
     end_time: raw.end_time ?? addMinutesToTime(start, 30),
     block_type: raw.block_type?.trim() || "focus",

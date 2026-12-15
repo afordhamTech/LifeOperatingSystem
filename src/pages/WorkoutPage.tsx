@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LineChart,
   Line,
@@ -17,7 +17,7 @@ import {
   calcTrainingReadiness,
   getWorkoutDecision,
 } from "@/lib/calculations";
-import { toDateKey } from "@/lib/date-helpers";
+import { fromDateKey, toDateKey } from "@/lib/date-helpers";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { runSupabasePersistence } from "@/lib/persistence-runner";
@@ -32,6 +32,7 @@ import {
   NextActionCard,
   PageDecisionHeader,
 } from "@/components/ui-kit";
+import { useToday } from "@/hooks/useToday";
 
 interface Exercise {
   name: string;
@@ -101,7 +102,7 @@ function computeReadiness(sleepReadiness: number, form: WorkoutForm) {
 }
 
 export default function WorkoutPage() {
-  const today = useMemo(() => toDateKey(new Date()), []);
+  const today = useToday();
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
   const [form, setForm] = useState<WorkoutForm>(defaultForm);
   const [exercises, setExercises] = useState<Exercise[]>([]);
@@ -231,7 +232,7 @@ export default function WorkoutPage() {
         ? "Pick a skill or lighter strength session and stop if pain changes movement."
         : "Train, then log the session details before leaving the page.";
   const chartData = history.map((row) => ({
-    day: new Date(row.date).toLocaleDateString("en-US", { weekday: "short" }),
+    day: fromDateKey(row.date).toLocaleDateString("en-US", { weekday: "short" }),
     readiness: Number(row.training_readiness ?? 0),
     energy: Number(row.energy ?? 0),
     pain: Number(row.pain ?? 0),

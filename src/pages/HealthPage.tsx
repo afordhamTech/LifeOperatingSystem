@@ -19,6 +19,7 @@ import {
   NextActionCard,
   PageDecisionHeader,
 } from "@/components/ui-kit";
+import { toDateKey } from "@/lib/date-helpers";
 
 const STORAGE_KEY = "lifeee.health_logs.v1";
 
@@ -82,7 +83,7 @@ function hasMeaningfulHealthDraft(entry: HealthEntry) {
 }
 
 export default function HealthPage() {
-  const today = new Date().toISOString().split("T")[0];
+  const today = toDateKey();
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
   const [form, setForm] = useState<HealthEntry>(() => {
     return readLocalHealthEntries().find((entry) => entry.date === today) ?? defaultHealthEntry(today);

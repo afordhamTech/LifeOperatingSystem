@@ -11,6 +11,7 @@ import {
   type LifeeePromptKind,
   type PromptBuilderContext,
 } from "@/lib/prompt-builders";
+import { toDateKey } from "@/lib/date-helpers";
 
 async function copyText(text: string) {
   if (navigator.clipboard?.writeText) {
@@ -41,7 +42,7 @@ export function PromptDrawer({ context }: { context?: PromptBuilderContext }) {
   const sourcePage = location.pathname === "/" ? "dashboard" : location.pathname.slice(1);
   const promptContext = useMemo<PromptBuilderContext>(
     () => ({
-      date: new Date().toISOString().slice(0, 10),
+      date: toDateKey(),
       sourcePage,
       ...context,
     }),

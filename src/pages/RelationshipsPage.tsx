@@ -18,6 +18,7 @@ import {
   PageDecisionHeader,
   StatusPill,
 } from "@/components/ui-kit";
+import { toDateKey } from "@/lib/date-helpers";
 
 const STORAGE_KEY = "lifeee.relationship_logs.v1";
 
@@ -54,7 +55,7 @@ function nextActionFromNotes(notes: string) {
 }
 
 export default function RelationshipsPage() {
-  const today = new Date().toISOString().split("T")[0];
+  const today = toDateKey();
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
   const [entries, setEntries] = useState<RelationshipEntry[]>(() => readLocalRelationships());
   const [syncStatus, setSyncStatus] = useState<LifeeeSyncStatus>("local");

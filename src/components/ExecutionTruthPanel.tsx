@@ -58,6 +58,7 @@ import {
   type DailyShutdownRow,
   type LifeeeSyncStatus,
 } from "@/lib/lifeee-persistence";
+import { toDateKey } from "@/lib/date-helpers";
 import {
   archiveTask,
   incrementCarryForwardCount,
@@ -76,7 +77,7 @@ type Props = {
 function nextDay(date: string): string {
   const d = new Date(`${date}T00:00:00`);
   d.setDate(d.getDate() + 1);
-  return d.toISOString().slice(0, 10);
+  return toDateKey(d);
 }
 
 export default function ExecutionTruthPanel({ today, userId, hasSupabaseConfig }: Props) {

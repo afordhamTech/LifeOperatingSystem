@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CartesianGrid,
   Bar,
@@ -18,7 +18,7 @@ import {
   calculateSleepDebt,
   calculateSleepReadiness,
 } from "@/lib/life-scoring";
-import { toDateKey } from "@/lib/date-helpers";
+import { fromDateKey, toDateKey } from "@/lib/date-helpers";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { runSupabasePersistence } from "@/lib/persistence-runner";
@@ -33,6 +33,7 @@ import {
   PageDecisionHeader,
 } from "@/components/ui-kit";
 import { calculateSleepDurationHours } from "@/lib/sleep-duration";
+import { useToday } from "@/hooks/useToday";
 
 type SleepForm = {
   bedtime: string;
@@ -121,7 +122,7 @@ const recoveryTodos = [
 ];
 
 export default function SleepPage() {
-  const today = useMemo(() => toDateKey(new Date()), []);
+  const today = useToday();
   const { hasSupabaseConfig: supabaseConfigured, isLoading: sessionLoading, userId } =
     useSupabaseSession();
   const [form, setForm] = useState<SleepForm>(defaultForm);
@@ -208,7 +209,7 @@ export default function SleepPage() {
   });
 
   const chartData = history.map((row) => ({
-    day: new Date(row.date).toLocaleDateString("en-US", { weekday: "short" }),
+    day: fromDateKey(row.date).toLocaleDateString("en-US", { weekday: "short" }),
     readiness: Number(row.sleep_readiness ?? 0),
     hours: Number(row.hours_slept ?? 0),
     quality: Number(row.sleep_quality ?? 0),

@@ -13,6 +13,7 @@ import {
 import { Flame } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { PageDecisionHeader } from "@/components/ui-kit";
+import { fromDateKey, toDateKey } from "@/lib/date-helpers";
 
 const STORAGE_KEY = "lifeee.faith_logs.v1";
 
@@ -76,10 +77,10 @@ function hasMeaningfulFaithDraft(entry: FaithEntry) {
 }
 
 export default function FaithPage() {
-  const today = new Date().toISOString().split("T")[0];
+  const today = toDateKey();
   const weekStart = new Date();
   weekStart.setDate(weekStart.getDate() - 6);
-  const weekStartKey = weekStart.toISOString().split("T")[0];
+  const weekStartKey = toDateKey(weekStart);
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
   const [form, setForm] = useState<FaithEntry>(() => {
     return readLocalFaithEntries().find((entry) => entry.date === today) ?? defaultFaithEntry(today);
@@ -240,14 +241,14 @@ export default function FaithPage() {
   const lastSevenDays = Array.from({ length: 7 }).map((_, index) => {
     const date = new Date(`${today}T00:00:00`);
     date.setDate(date.getDate() - (6 - index));
-    const key = date.toISOString().split("T")[0] ?? "";
+    const key = toDateKey(date);
     return { date: key, score: scoreByDate.get(key) ?? (key === today ? score : 0) };
   });
   let streak = 0;
   for (let offset = 0; offset < 30; offset += 1) {
     const date = new Date(`${today}T00:00:00`);
     date.setDate(date.getDate() - offset);
-    const key = date.toISOString().split("T")[0] ?? "";
+    const key = toDateKey(date);
     const dayScore = key === today ? score : scoreByDate.get(key) ?? 0;
     if (dayScore <= 0) break;
     streak += 1;
@@ -478,7 +479,7 @@ Help me turn this into a short Bible study, reflection, prayer, and one action s
                   }`}
                   title={`${day.date}: ${day.score}%`}
                 >
-                  {new Date(day.date).toLocaleDateString("en-US", { weekday: "narrow" })}
+                  {fromDateKey(day.date).toLocaleDateString("en-US", { weekday: "narrow" })}
                 </div>
               ))}
             </div>

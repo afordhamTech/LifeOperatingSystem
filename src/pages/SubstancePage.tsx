@@ -17,6 +17,7 @@ import {
   StatusPill,
 } from "@/components/ui-kit";
 import { calculateLearningDepthScore } from "@/lib/learning-depth";
+import { toDateKey } from "@/lib/date-helpers";
 
 const STORAGE_KEY = "lifeee.substance_logs.v1";
 
@@ -95,10 +96,10 @@ function hasMeaningfulSubstanceDraft(entry: SubstanceEntry) {
 }
 
 export default function SubstancePage() {
-  const today = new Date().toISOString().split("T")[0];
+  const today = toDateKey();
   const weekStart = new Date();
   weekStart.setDate(weekStart.getDate() - 6);
-  const weekStartKey = weekStart.toISOString().split("T")[0];
+  const weekStartKey = toDateKey(weekStart);
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
   const [form, setForm] = useState<SubstanceEntry>(() => {
     return readLocalSubstanceEntries().find((entry) => entry.date === today) ?? defaultSubstanceEntry(today);

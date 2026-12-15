@@ -51,7 +51,7 @@ import {
   type Task,
   type TaskType,
 } from "@/lib/task-system";
-import { toDateKey } from "@/lib/date-helpers";
+import { fromDateKey, toDateKey } from "@/lib/date-helpers";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import ExecutionTruthPanel from "@/components/ExecutionTruthPanel";
 import CapacityTimeline from "@/components/CapacityTimeline";
@@ -81,6 +81,7 @@ import {
   upsertTimeBlock,
   upsertUniversalTask,
 } from "@/lib/lifeee-persistence";
+import { useToday } from "@/hooks/useToday";
 import {
   buildPreviewFromEditableRows,
   editableRowsFromParsed,
@@ -157,7 +158,7 @@ function makeBlockTimestamp(date: string, time: string) {
 
 export default function CalendarPage() {
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
-  const today = useMemo(() => toDateKey(), []);
+  const today = useToday();
   const [anchors, setAnchors] = useState<CalendarAnchor[]>(() => loadAnchors());
   const [tasks, setTasks] = useState<Task[]>(() => loadTasks());
   const [timeBlocks, setTimeBlocks] = useState<TimeBlock[]>(() => loadTimeBlocks());
@@ -551,14 +552,14 @@ export default function CalendarPage() {
 
   const copyWeeklyReviewPrompt = () => {
     const weekStart = (() => {
-      const d = new Date(activeDate);
+      const d = fromDateKey(activeDate);
       const day = d.getDay();
       const diff = d.getDate() - day + (day === 0 ? -6 : 1);
       d.setDate(diff);
       return toDateKey(d);
     })();
     const weekEnd = (() => {
-      const d = new Date(weekStart);
+      const d = fromDateKey(weekStart);
       d.setDate(d.getDate() + 6);
       return toDateKey(d);
     })();
@@ -963,7 +964,7 @@ export default function CalendarPage() {
       });
   };
 
-  const loops = useMemo(() => listRecurringLoops(new Date(activeDate)), [activeDate]);
+  const loops = useMemo(() => listRecurringLoops(fromDateKey(activeDate)), [activeDate]);
   const visibleSyncStatus: LifeeeSyncStatus = sessionLoading
     ? "loading"
     : !hasSupabaseConfig
@@ -2429,7 +2430,7 @@ function AgendaView({
         <div key={date} className="card-surface p-4">
           <div className="flex items-center justify-between mb-2">
             <div className="text-sm font-semibold text-foreground">
-              {new Date(date).toLocaleDateString("en-US", {
+              {fromDateKey(date).toLocaleDateString("en-US", {
                 weekday: "long",
                 month: "short",
                 day: "numeric",
@@ -2503,7 +2504,7 @@ function AgendaView({
 
 function WeekView({ anchors, activeDate }: { anchors: CalendarAnchor[]; activeDate: string }) {
   const weekStart = useMemo(() => {
-    const d = new Date(activeDate);
+    const d = fromDateKey(activeDate);
     const day = d.getDay();
     const diff = d.getDate() - day + (day === 0 ? -6 : 1);
     d.setDate(diff);
@@ -2566,7 +2567,7 @@ function WeekView({ anchors, activeDate }: { anchors: CalendarAnchor[]; activeDa
 
 function MonthView({ anchors, activeDate }: { anchors: CalendarAnchor[]; activeDate: string }) {
   const cells = useMemo(() => {
-    const d = new Date(activeDate);
+    const d = fromDateKey(activeDate);
     const first = new Date(d.getFullYear(), d.getMonth(), 1);
     const start = new Date(first);
     const startDay = first.getDay();
@@ -2588,7 +2589,7 @@ function MonthView({ anchors, activeDate }: { anchors: CalendarAnchor[]; activeD
     <div className="card-surface p-4">
       <div className="flex items-center justify-between mb-3">
         <div className="text-sm font-semibold text-foreground">
-          {new Date(activeDate).toLocaleDateString("en-US", { month: "long", year: "numeric" })}
+          {fromDateKey(activeDate).toLocaleDateString("en-US", { month: "long", year: "numeric" })}
         </div>
         <div className="text-xs text-muted-foreground">
           Placeholder grid · click a day in the picker above to focus.

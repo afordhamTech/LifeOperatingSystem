@@ -41,6 +41,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+import { toDateKey } from "@/lib/date-helpers";
 
 type DecisionDraft = {
   decision: string;
@@ -85,17 +86,17 @@ const emptyArchiveData: ArchiveData = {
 function addDays(date: Date, days: number) {
   const next = new Date(date);
   next.setDate(next.getDate() + days);
-  return next.toISOString().split("T")[0] ?? "";
+  return toDateKey(next);
 }
 
 function addMonths(date: Date, months: number) {
   const next = new Date(date);
   next.setMonth(next.getMonth() + months);
-  return next.toISOString().split("T")[0] ?? "";
+  return toDateKey(next);
 }
 
 export default function ArchivePage() {
-  const today = new Date().toISOString().split("T")[0] ?? "";
+  const today = toDateKey();
   const archiveStart = addDays(new Date(), -90);
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
   const [archiveData, setArchiveData] = useState<ArchiveData>(emptyArchiveData);
