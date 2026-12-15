@@ -340,7 +340,9 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           {!user ? (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/45 px-4 py-3 text-sm text-muted-foreground">
               <span>
-                You&apos;re viewing draft mode. Log in to save your progress and unlock all features.
+                {location.pathname === "/academics"
+                  ? "Device schedules stay in this browser. Sign in to use account features."
+                  : "You're viewing draft mode. Log in to save your progress and unlock all features."}
               </span>
               <Link
                 to="/login"

@@ -3,7 +3,7 @@ import path from "path";
 
 const templateRoot = path.resolve(import.meta.dirname);
 
-const ALL_TESTS = ["api/**/*.test.ts", "api/**/*.spec.ts", "src/**/*.test.ts", "src/**/*.spec.ts"];
+const ALL_TESTS = ["sync/*.test.ts", "api/**/*.test.ts", "api/**/*.spec.ts", "src/**/*.test.ts", "src/**/*.spec.ts"];
 
 // These files boot embedded Postgres (PGlite, WASM) and replay every
 // migration in beforeAll. Running several at once starved the fast unit

@@ -1,3 +1,4 @@
+import { StudyAgenda } from "@/components/study/StudyPlans";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LineChart,
@@ -1113,6 +1114,8 @@ export default function Dashboard() {
           ) : null}
         </div>
       ) : null}
+
+      <StudyAgenda date={today} view="next" />
 
       {/* Plan with AI */}
       <PrimaryActionBar>

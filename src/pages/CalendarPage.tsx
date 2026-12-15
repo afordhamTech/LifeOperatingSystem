@@ -1,3 +1,4 @@
+import { StudyAgenda } from "@/components/study/StudyPlans";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock,
@@ -1040,6 +1041,8 @@ export default function CalendarPage() {
           Open Tasks
         </Link>
       </PageDecisionHeader>
+
+      <StudyAgenda date={activeDate} view="day" />
 
       <div className="flex flex-wrap items-center gap-3">
         <SegmentedModeTabs

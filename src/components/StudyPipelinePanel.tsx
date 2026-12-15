@@ -1,4 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { localPlans } from "@/lib/study/plan-library";
+import { useSearchParams } from "react-router";
+import { StudyPlans } from "@/components/study/StudyPlans";
+import { useStudyPlans } from "@/hooks/useStudyPlans";
+import CourseInbox from "@/components/study/CourseInbox";
+import type { Inbox } from "@/lib/study/inbox";
+import { studyPriorities } from "@/lib/study-tracking";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Check,
   ChevronDown,
@@ -31,6 +45,7 @@ import { toDateKey } from "@/lib/date-helpers";
 import { createLifeeeId } from "@/lib/lifeee-persistence";
 import { runSupabasePersistence } from "@/lib/persistence-runner";
 import {
+  SOURCE_TIER,
   CANVAS_KINDS,
   HEDY_KINDS,
   buildStudyDocPrompt,
@@ -145,17 +160,63 @@ const emptyAttemptForm = (): AttemptForm => ({
   brokeDown: "",
 });
 
-export default function StudyPipelinePanel() {
+function deviceCourse(courseId: string, name: string): StudyCourseRow {
+  return {
+    id: courseId,
+    user_id: LOCAL_USER,
+    course_name: name,
+    professor: null,
+    term: null,
+    hedy_ref: null,
+    canvas_ref: null,
+    notes: null,
+    archived_at: null,
+    created_at: "",
+    updated_at: "",
+  };
+}
+
+export default function StudyPipelinePanel({
+  device = false,
+}: {
+  device?: boolean;
+}) {
+  const account = useSupabaseSession();
   const {
     hasSupabaseConfig,
     isLoading: sessionLoading,
     userId,
-  } = useSupabaseSession();
+  } = device
+    ? { hasSupabaseConfig: false, isLoading: false, userId: null }
+    : account;
   const { syncStatus, setSyncStatus } = useSyncStatus("local");
   const remoteLoadedRef = useRef(false);
 
-  const [courses, setCourses] = useState<StudyCourseRow[]>([]);
-  const [sources, setSources] = useState<StudySourceRow[]>([]);
+  const [params] = useSearchParams();
+  const requestedCourse = params.get("studyCourse");
+  const library = useStudyPlans(userId, sessionLoading, device);
+  const [inbox, setInbox] = useState<Inbox | null>(null);
+  const refreshPlans = library.refresh;
+  const updateInbox = useCallback(
+    (next: Inbox | null) => {
+      setInbox(next);
+      void refreshPlans();
+    },
+    [refreshPlans]
+  );
+  const [manualCourses, setCourses] = useState<StudyCourseRow[]>(() => {
+    if (!device) return [];
+    try {
+      const classes = new Map<string, StudyCourseRow>();
+      for (const { courseId, plan } of localPlans(window.localStorage)) {
+        classes.set(courseId, deviceCourse(courseId, plan.course));
+      }
+      return [...classes.values()];
+    } catch {
+      return [];
+    }
+  });
+  const [manualSources, setSources] = useState<StudySourceRow[]>([]);
   const [docs, setDocs] = useState<StudyDocRow[]>([]);
   const [attempts, setAttempts] = useState<UnassistedAttemptRow[]>([]);
   const [exams, setExams] = useState<StudyExamRow[]>([]);
@@ -163,9 +224,10 @@ export default function StudyPipelinePanel() {
   const [topics, setTopics] = useState<StudyTopicRow[]>([]);
   const [topicEvents, setTopicEvents] = useState<StudyTopicEventRow[]>([]);
   const [section, setSection] = useState<
-    "study" | "topics" | "exams" | "materials" | "without_ai"
-  >("study");
-  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+    "plan" | "study" | "topics" | "exams" | "materials" | "without_ai"
+  >(device || params.has("plan") ? "plan" : "study");
+  const [chosenCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [sourceQuery, setSourceQuery] = useState("");
   const [unitFilter, setUnitFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -191,7 +253,7 @@ export default function StudyPipelinePanel() {
         setNotice(
           hasSupabaseConfig
             ? "Not signed in. Study material stays as a local draft until you sign in."
-            : "Sign-in is unavailable right now. Study material stays as a local draft."
+            : "Schedules and checkoffs stay in this browser. Manual notes and practice logs are temporary on this device."
         );
         setSyncStatus(hasSupabaseConfig ? "waiting" : "local");
         return;
@@ -209,7 +271,11 @@ export default function StudyPipelinePanel() {
         setSessions(data.sessions);
         setTopics(data.topics);
         setTopicEvents(data.topicEvents);
-        setSelectedCourseId(current => current ?? data.courses[0]?.id ?? null);
+        setSelectedCourseId(
+          data.courses.find(c => c.id === requestedCourse)?.id ??
+            data.courses[0]?.id ??
+            null
+        );
         remoteLoadedRef.current = true;
         setNotice(null);
         setSyncStatus("saved");
@@ -229,7 +295,13 @@ export default function StudyPipelinePanel() {
     return () => {
       active = false;
     };
-  }, [hasSupabaseConfig, sessionLoading, setSyncStatus, userId]);
+  }, [
+    hasSupabaseConfig,
+    sessionLoading,
+    setSyncStatus,
+    userId,
+    requestedCourse,
+  ]);
 
   /** Applies a change locally, then saves it when signed in. */
   async function persist<T>(
@@ -252,7 +324,29 @@ export default function StudyPipelinePanel() {
     return result.ok;
   }
 
-  const course = courses.find(c => c.id === selectedCourseId) ?? null;
+  const courses = useMemo(() => {
+    const byId = new Map(manualCourses.map(c => [c.id, c]));
+    if (device) {
+      for (const c of inbox?.classes ?? []) byId.set(c.id, c);
+      for (const { courseId, plan } of library.plans ?? [])
+        if (!byId.has(courseId)) {
+          byId.set(courseId, deviceCourse(courseId, plan.course));
+        }
+    }
+    return [...byId.values()];
+  }, [device, inbox, manualCourses, library.plans]);
+  const sources = useMemo(
+    () =>
+      device && inbox ? [...manualSources, ...inbox.sources] : manualSources,
+    [device, inbox, manualSources]
+  );
+  const course =
+    courses.find(c => c.id === chosenCourseId) ??
+    courses.find(c => c.id === requestedCourse) ??
+    courses.find(c => c.id === library.plans?.[0]?.courseId) ??
+    courses[0] ??
+    null;
+  const selectedCourseId = course?.id ?? null;
   const courseSources = useMemo(
     () => sources.filter(s => s.course_id === selectedCourseId),
     [sources, selectedCourseId]
@@ -287,10 +381,18 @@ export default function StudyPipelinePanel() {
     [courseSources, courseDocs, courseAttempts, courseTopics]
   );
   const today = toDateKey(new Date());
-  const scopedSources = useMemo(
-    () => sourcesForUnit(courseSources, unitFilter || null),
-    [courseSources, unitFilter]
-  );
+  const scopedSources = useMemo(() => {
+    const scoped = sourcesForUnit(courseSources, unitFilter || null);
+    const query =
+      section === "materials" ? sourceQuery.toLowerCase().trim() : "";
+    return query
+      ? scoped.filter(row =>
+          [row.title, row.source_date, row.content].some(text =>
+            text?.toLowerCase().includes(query)
+          )
+        )
+      : scoped;
+  }, [courseSources, unitFilter, section, sourceQuery]);
   const inUnit = <T extends { unit: string | null }>(rows: T[]) =>
     unitFilter
       ? rows.filter(r => unitKey(r.unit) === unitKey(unitFilter))
@@ -320,6 +422,7 @@ export default function StudyPipelinePanel() {
     setCourses(current => [...current, row]);
     setSelectedCourseId(row.id);
     setUnitFilter("");
+    setSourceQuery("");
     setCourseForm({ courseName: "", professor: "", term: "" });
     setShowCourseForm(false);
     await persist(uid =>
@@ -623,6 +726,7 @@ export default function StudyPipelinePanel() {
 
   return (
     <div className="space-y-4">
+      {device && <CourseInbox value={inbox} onChange={updateInbox} />}
       <div className="card-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -633,6 +737,7 @@ export default function StudyPipelinePanel() {
                 onClick={() => {
                   setSelectedCourseId(c.id);
                   setUnitFilter("");
+                  setSourceQuery("");
                 }}
                 className={`rounded-full border px-3 py-1 text-xs transition-colors ${
                   c.id === selectedCourseId
@@ -641,6 +746,12 @@ export default function StudyPipelinePanel() {
                 }`}
               >
                 {c.course_name}
+                {inbox?.labels.has(c.id) ? (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {inbox.labels.get(c.id)}
+                  </span>
+                ) : null}
                 {c.professor ? (
                   <span className="text-[#8c8478]"> · {c.professor}</span>
                 ) : null}
@@ -655,7 +766,7 @@ export default function StudyPipelinePanel() {
               <Plus size={12} /> Course
             </button>
           </div>
-          <SyncBadge status={syncStatus} />
+          {!device && <SyncBadge status={syncStatus} />}
         </div>
 
         {showCourseForm || (!busy && courses.length === 0) ? (
@@ -725,8 +836,8 @@ export default function StudyPipelinePanel() {
       ) : !course ? (
         <EmptyStateCard
           missing="No courses in the pipeline yet."
-          nextAction="Add a course and its professor to start."
-          why="Every study doc is built for one professor, so the pipeline starts with the course."
+          nextAction="Add a course, then open Plans. You can leave the professor and term blank."
+          why="Each course has its own materials, schedule and practice history."
         />
       ) : (
         <>
@@ -735,6 +846,7 @@ export default function StudyPipelinePanel() {
             value={section}
             onChange={setSection}
             options={[
+              { value: "plan", label: "Plans" },
               { value: "study", label: "Study log" },
               { value: "topics", label: "Topics & retests" },
               { value: "exams", label: "Exams" },
@@ -742,6 +854,35 @@ export default function StudyPipelinePanel() {
               { value: "without_ai", label: "Without AI" },
             ]}
           />
+
+          {section === "plan" ? (
+            <StudyPlans
+              key={course.id}
+              courseId={course.id}
+              course={course.course_name}
+              exams={courseExams}
+              library={library}
+              today={today}
+              initialPlan={
+                requestedCourse === course.id ? params.get("plan") : null
+              }
+              initialStep={
+                requestedCourse === course.id ? params.get("step") : null
+              }
+              suggestions={[
+                ...studyPriorities(courseTopics, today).map(p => p.topic.name),
+                ...courseDocs.map(d => d.title),
+                ...courseSources
+                  .slice()
+                  .sort((a, b) => SOURCE_TIER[a.kind] - SOURCE_TIER[b.kind])
+                  .slice(0, 60)
+                  .map(s => s.title.slice(0, 160)),
+              ]}
+              openLog={independent =>
+                setSection(independent ? "without_ai" : "study")
+              }
+            />
+          ) : null}
 
           {section === "study" ? (
             <>
@@ -823,6 +964,68 @@ export default function StudyPipelinePanel() {
 
           {section === "materials" ? (
             <>
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="search"
+                  aria-label="Filter course sources"
+                  className="input-dark min-w-0 flex-1"
+                  placeholder="Search titles, dates and saved text"
+                  value={sourceQuery}
+                  onChange={e => setSourceQuery(e.target.value)}
+                />
+                <span className="text-xs text-muted-foreground">
+                  {scopedSources.length} sources in scope
+                </span>
+                <button
+                  type="button"
+                  disabled={!scopedSources.length}
+                  className="btn-primary text-xs disabled:opacity-50"
+                  onClick={() => {
+                    const lines = [
+                      course.course_name,
+                      course.term || "",
+                      "Saved excerpts may omit diagrams or sections. File references may need to be opened separately.",
+                      ...scopedSources
+                        .slice()
+                        .sort(
+                          (a, b) => SOURCE_TIER[a.kind] - SOURCE_TIER[b.kind]
+                        )
+                        .map(row =>
+                          [
+                            "",
+                            row.stage === "hedy" ? "Hedy" : "Canvas",
+                            row.title,
+                            row.source_date || "",
+                            row.unit || "",
+                            row.link || "",
+                            row.content || "",
+                          ]
+                            .filter(Boolean)
+                            .join("\n")
+                        ),
+                    ];
+                    const url = URL.createObjectURL(
+                      new Blob([lines.join("\n\n")], {
+                        type: "text/plain;charset=utf-8",
+                      })
+                    );
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download =
+                      course.course_name.replace(/[^a-zA-Z0-9 _-]/g, "-") +
+                      " - Course context.txt";
+                    link.click();
+                    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+                  }}
+                >
+                  Download selected text
+                </button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Filters apply to the text download and the study document
+                prompt. The prompt uses up to 6,000 characters per item. The
+                download keeps all available text.
+              </p>
               <NextActionCard
                 label={`Next move · ${course.course_name}${unitFilter ? ` · ${unitFilter}` : ""}`}
                 title={status.nextMove}
@@ -1068,17 +1271,19 @@ function SourceColumn({
                     ) : null}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="text-[#8c8478] hover:text-[#c97a73]"
-                  onClick={() => onRemove(source.id)}
-                  aria-label="Remove"
-                >
-                  <Trash2 size={14} />
-                </button>
+                {source.external_ref !== "device-inbox" && (
+                  <button
+                    type="button"
+                    className="text-[#8c8478] hover:text-[#c97a73]"
+                    onClick={() => onRemove(source.id)}
+                    aria-label="Remove"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
               </div>
               {open === source.id ? (
-                <div className="mt-2 whitespace-pre-wrap pl-6 text-xs text-[#6f685f]">
+                <div className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words pl-6 text-xs text-[#6f685f]">
                   {source.content || "No text saved."}
                   {source.link ? (
                     <div className="mt-1">

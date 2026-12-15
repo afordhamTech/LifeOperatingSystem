@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
@@ -185,7 +186,14 @@ export default function AcademicsPage() {
   const [error, setError] = useState<string | null>(null);
   const remoteLoadedRef = useRef(false);
   const { syncStatus, setSyncStatus } = useSyncStatus("local");
-  const [mode, setMode] = useState<"study" | "deadlines">("study");
+  const [search, setSearch] = useSearchParams();
+  const [deadlines, setDeadlines] = useState(false);
+  const device = search.get("device") === "1" || (!sessionLoading && !userId && search.get("device") !== "0");
+  const mode = deadlines ? "deadlines" : device ? "device" : "study";
+  function setMode(next: "study" | "device" | "deadlines") {
+    setDeadlines(next === "deadlines");
+    if(next !== "deadlines") setSearch({device:next==="device"?"1":"0"}, {replace:true});
+  }
 
   useEffect(() => {
     let active = true;
@@ -368,10 +376,10 @@ export default function AcademicsPage() {
   return (
     <div className="space-y-6">
       <PageDecisionHeader
-        title={mode === "study" ? "Study Pipeline" : "Academic Risk Control"}
+        title={mode !== "deadlines" ? "Study Pipeline" : "Academic Risk Control"}
         question={
-          mode === "study"
-            ? "Track the studying itself: sessions, topics, retests and exams. Real progress is what you can do without AI."
+          mode !== "deadlines"
+            ? "Plan your week, practice with course materials and check what you can do independently."
             : "What academic item can hurt the week if it slips?"
         }
       >
@@ -379,15 +387,16 @@ export default function AcademicsPage() {
           value={mode}
           onChange={setMode}
           options={[
-            { value: "study", label: "Study pipeline" },
+            { value: "study", label: "Account" },
+            { value: "device", label: "On this device" },
             { value: "deadlines", label: "Deadlines" },
           ]}
         />
         {mode === "deadlines" ? <SyncBadge status={syncStatus} /> : null}
       </PageDecisionHeader>
 
-      {mode === "study" ? (
-        <StudyPipelinePanel />
+      {mode !== "deadlines" ? (
+        <StudyPipelinePanel device={device} key={device ? "device" : userId ?? "guest"} />
       ) : (
       <>
       <NextActionCard
