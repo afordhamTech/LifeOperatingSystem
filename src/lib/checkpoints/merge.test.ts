@@ -41,18 +41,18 @@ describe("mergeCheckpoints", () => {
 
   test("a newer edit from another device beats an older local edit", () => {
     const local = [row("a", { pending: true, thread: "General", updated_at: "2026-12-15T09:05:00.000Z" })];
-    const remote = [plain(row("a", { thread: "PHY 141", updated_at: "2026-12-15T09:10:00.000Z" }))];
+    const remote = [plain(row("a", { thread: "PHYS 210", updated_at: "2026-12-15T09:10:00.000Z" }))];
     const result = mergeCheckpoints(local, remote);
     expect(result.toUpsert).toEqual([]);
-    expect(result.items[0].thread).toBe("PHY 141");
+    expect(result.items[0].thread).toBe("PHYS 210");
     expect(result.items[0].pending).toBeUndefined();
   });
 
   test("a newer local edit goes up", () => {
-    const local = [row("a", { pending: true, thread: "PHY 141", updated_at: "2026-12-15T09:10:00.000Z" })];
+    const local = [row("a", { pending: true, thread: "PHYS 210", updated_at: "2026-12-15T09:10:00.000Z" })];
     const remote = [plain(row("a", { updated_at: "2026-12-15T09:05:00.000Z" }))];
     const result = mergeCheckpoints(local, remote);
-    expect(result.toUpsert.map((item) => item.thread)).toEqual(["PHY 141"]);
+    expect(result.toUpsert.map((item) => item.thread)).toEqual(["PHYS 210"]);
   });
 
   test("a confirmed row missing from the account was deleted elsewhere", () => {
@@ -103,7 +103,7 @@ describe("latestPerThread", () => {
     const items = [
       row("m1", { saved_at: "2026-12-14T09:00:00.000Z" }),
       row("m2", { saved_at: "2026-12-15T08:00:00.000Z" }),
-      row("p1", { thread: "PHY 141", saved_at: "2026-12-15T09:00:00.000Z" }),
+      row("p1", { thread: "PHYS 210", saved_at: "2026-12-15T09:00:00.000Z" }),
       row("h1", { thread: "Old", archived_at: "2026-12-15T09:00:00.000Z" }),
       row("d1", { thread: "Gone", deleted: true }),
     ];

@@ -17,12 +17,12 @@ describe("formatCheckpointsForAI", () => {
   test("lists threads newest first and quotes each note", () => {
     const text = formatCheckpointsForAI(
       [
-        { thread: "PHY 141", body: "Torque: redo 3 and 7.", saved_at: "2026-12-10T15:00:00Z" },
+        { thread: "PHYS 210", body: "Torque: redo 3 and 7.", saved_at: "2026-12-10T15:00:00Z" },
         { thread: "ChanceTheory", body: "Next: CT-EXP-002.\n\nAttempt before feedback.", saved_at: "2026-12-15T09:00:00Z" },
       ],
       now,
     );
-    expect(text.indexOf("## ChanceTheory")).toBeLessThan(text.indexOf("## PHY 141"));
+    expect(text.indexOf("## ChanceTheory")).toBeLessThan(text.indexOf("## PHYS 210"));
     expect(text).toContain("> Next: CT-EXP-002.\n>\n> Attempt before feedback.");
     expect(text).toContain("Saved 2026-12-15 09:00 UTC (3 hours ago).");
     expect(text).toContain("Fetched 2026-12-15 12:00 UTC.");

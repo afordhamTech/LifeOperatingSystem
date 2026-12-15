@@ -62,11 +62,11 @@ describe("checkpoint store", () => {
     const { store, remote } = setup();
     store.setOwner("user-1");
     await store.sync();
-    store.save({ body: "Torque problems 3 and 7", thread: "PHY 141", source: "app" });
+    store.save({ body: "Torque problems 3 and 7", thread: "PHYS 210", source: "app" });
     expect(store.getSnapshot().pendingCount).toBe(1);
     await vi.waitFor(() => expect(store.getSnapshot().pendingCount).toBe(0));
     expect(store.getSnapshot().storage).toBe("account");
-    expect([...remote.rows.values()]).toMatchObject([{ id: "id-1", user_id: "user-1", thread: "PHY 141" }]);
+    expect([...remote.rows.values()]).toMatchObject([{ id: "id-1", user_id: "user-1", thread: "PHYS 210" }]);
   });
 
   test("a missing table keeps saves on the device and names the reason", async () => {

@@ -2,9 +2,9 @@ import { describe, expect, test } from "vitest";
 import { guessThread, matchKnownThread, normalizeThread } from "./thread";
 
 describe("guessThread", () => {
-  test("recognises ChanceTheory checkpoints and the Daily Command", () => {
+  test("recognises ChanceTheory checkpoints", () => {
     expect(guessThread("CT-CP-006 Resume here: Bayes near-transfer exercise is next")).toBe("ChanceTheory");
-    expect(guessThread("From the daily command: finished the base-rate problem")).toBe("ChanceTheory");
+    expect(guessThread("Chance Theory: finished the base-rate problem")).toBe("ChanceTheory");
   });
 
   test("recognises MCAT and Connex work", () => {
@@ -14,8 +14,8 @@ describe("guessThread", () => {
   });
 
   test("reads course codes, upper or lower case for known departments", () => {
-    expect(guessThread("PHY 141: torque problems 3-7 still shaky")).toBe("PHY 141");
-    expect(guessThread("bio171 gene regulation, redo the operon question")).toBe("BIO 171");
+    expect(guessThread("PHYS 210: torque problems 3-7 still shaky")).toBe("PHYS 210");
+    expect(guessThread("chem220 gene regulation, redo the operon question")).toBe("CHEM 220");
     expect(guessThread("HON-200 reading response half done")).toBe("HON 200");
   });
 
@@ -43,7 +43,7 @@ describe("guessThread", () => {
 
 describe("normalizeThread and matchKnownThread", () => {
   test("tidies names and upper-cases course codes", () => {
-    expect(normalizeThread("  phy   141 ")).toBe("PHY 141");
+    expect(normalizeThread("  phys   210 ")).toBe("PHYS 210");
     expect(normalizeThread("Reading   lab")).toBe("Reading lab");
     expect(normalizeThread("   ")).toBe("General");
     expect(normalizeThread("x".repeat(100))).toHaveLength(80);

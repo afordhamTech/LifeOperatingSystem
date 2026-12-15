@@ -3,11 +3,11 @@
 // invents a course and falls back to "General" rather than guessing wildly.
 import { GENERAL_THREAD, MAX_THREAD_LENGTH } from "./types";
 
-const CHANCE_THEORY = /\bCT-(?:CP|EXP|OBS)-?\d+|\bchance\s*theory\b|\bdaily command\b/i;
+const CHANCE_THEORY = /\bCT-(?:CP|EXP|OBS)-?\d+|\bchance\s*theory\b/i;
 const MCAT = /\bMCAT\b|\bCARS\b|\bAAMC\b|\bUWorld\b/i;
 const CONNEX = /\bconn[ei]x\b|\bmuconnex\b/i;
 
-// Uppercase course codes such as "PHY 141", "BIO171" or "HON-200". The
+// Uppercase course codes such as "PHYS 210", "CHEM220" or "HON-200". The
 // number can't start with 0, which keeps "CP-006" out.
 const COURSE_UPPER = /\b([A-Z]{2,4})[ -]?([1-9]\d{2}[A-Z]?)\b/;
 // Lowercase is accepted only for common department prefixes, so "page 123"
@@ -66,8 +66,8 @@ export function guessThread(body: string, known: readonly string[] = []): string
   const course = findCourse(text);
   if (course) return matchKnownThread(course, known);
 
-  // A known thread mentioned anywhere, longest name first ("BIO 171 lab"
-  // before "BIO 171").
+  // A known thread mentioned anywhere, longest name first ("CHEM 220 lab"
+  // before "CHEM 220").
   const mentioned = [...known]
     .filter((thread) => thread !== GENERAL_THREAD)
     .sort((a, b) => b.length - a.length)

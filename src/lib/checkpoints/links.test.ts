@@ -18,8 +18,8 @@ describe("chat links", () => {
 
 describe("readCaptureFragment", () => {
   test("decodes what a Shortcut put after #capture=", () => {
-    expect(readCaptureFragment("#capture=PHY%20141%3A%20torque%20%26%20levers%0Anext%3A%20problem%207")).toBe(
-      "PHY 141: torque & levers\nnext: problem 7",
+    expect(readCaptureFragment("#capture=PHYS%20210%3A%20torque%20%26%20levers%0Anext%3A%20problem%207")).toBe(
+      "PHYS 210: torque & levers\nnext: problem 7",
     );
     expect(readCaptureFragment("#capture=left+off+here")).toBe("left off here");
   });

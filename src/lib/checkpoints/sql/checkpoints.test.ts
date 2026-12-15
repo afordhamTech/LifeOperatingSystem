@@ -4,14 +4,14 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createMcatTestDb, type McatTestDb } from "@/lib/mcat/sql/test-db";
 
 let t: McatTestDb;
-let ashton: string;
+let owner: string;
 let other: string;
 const TOKEN = "tok_" + "a".repeat(40);
 const OTHER_TOKEN = "tok_" + "b".repeat(40);
 
 beforeAll(async () => {
   t = await createMcatTestDb();
-  ashton = await t.createUser();
+  owner = await t.createUser();
   other = await t.createUser();
 }, 60_000);
 
@@ -38,12 +38,12 @@ async function readLink(token: string | null) {
 
 describe("life_checkpoints", () => {
   test("owners read and write only their own checkpoints", async () => {
-    await insertCheckpoint(ashton, "MCAT", "CARS passage 4 next", "2026-12-14T09:00:00Z");
+    await insertCheckpoint(owner, "MCAT", "CARS passage 4 next", "2026-12-14T09:00:00Z");
     await insertCheckpoint(other, "Notes", "someone else's", "2026-12-14T09:00:00Z");
 
-    await t.asUser(ashton);
+    await t.asUser(owner);
     const mine = await t.db.query<{ body: string; user_id: string }>("select body, user_id from public.life_checkpoints");
-    expect(mine.rows).toEqual([{ body: "CARS passage 4 next", user_id: ashton }]);
+    expect(mine.rows).toEqual([{ body: "CARS passage 4 next", user_id: owner }]);
 
     await expect(
       t.db.query(
@@ -63,7 +63,7 @@ describe("life_checkpoints", () => {
   });
 
   test("rejects empty bodies and unknown sources", async () => {
-    await t.asUser(ashton);
+    await t.asUser(owner);
     await expect(
       t.db.query("insert into public.life_checkpoints (id, thread, body) values (gen_random_uuid(), 'MCAT', '   ')"),
     ).rejects.toThrow(/check constraint/);
@@ -77,11 +77,11 @@ describe("life_checkpoints", () => {
 
 describe("life_read_links and life_checkpoints_for_link", () => {
   test("a link holder reads the newest visible checkpoint per thread, and nothing of anyone else's", async () => {
-    await insertCheckpoint(ashton, "MCAT", "CARS passage 5 next", "2026-12-15T09:00:00Z");
-    await insertCheckpoint(ashton, "PHY 141", "Torque 3 and 7", "2026-12-13T09:00:00Z");
-    await insertCheckpoint(ashton, "Old course", "hidden", "2026-12-15T10:00:00Z", true);
+    await insertCheckpoint(owner, "MCAT", "CARS passage 5 next", "2026-12-15T09:00:00Z");
+    await insertCheckpoint(owner, "PHYS 210", "Torque 3 and 7", "2026-12-13T09:00:00Z");
+    await insertCheckpoint(owner, "Old course", "hidden", "2026-12-15T10:00:00Z", true);
 
-    await t.asUser(ashton);
+    await t.asUser(owner);
     await t.db.query("insert into public.life_read_links (token) values ($1)", [TOKEN]);
     await t.asUser(other);
     await t.db.query("insert into public.life_read_links (token) values ($1)", [OTHER_TOKEN]);
@@ -90,13 +90,13 @@ describe("life_read_links and life_checkpoints_for_link", () => {
     const result = await readLink(TOKEN);
     expect(result?.checkpoints.map((c) => [c.thread, c.body])).toEqual([
       ["MCAT", "CARS passage 5 next"],
-      ["PHY 141", "Torque 3 and 7"],
+      ["PHYS 210", "Torque 3 and 7"],
     ]);
 
     await t.asAdmin();
     const stamp = await t.db.query<{ last_read_at: string | null }>(
       "select last_read_at from public.life_read_links where user_id = $1",
-      [ashton],
+      [owner],
     );
     expect(stamp.rows[0].last_read_at).not.toBeNull();
   });
@@ -114,7 +114,7 @@ describe("life_read_links and life_checkpoints_for_link", () => {
     const seen = await t.db.query("select token from public.life_read_links");
     expect(seen.rows).toEqual([{ token: OTHER_TOKEN }]);
     await expect(
-      t.db.query("insert into public.life_read_links (user_id, token) values ($1, $2)", [ashton, "c".repeat(43)]),
+      t.db.query("insert into public.life_read_links (user_id, token) values ($1, $2)", [owner, "c".repeat(43)]),
     ).rejects.toThrow(/row-level security|duplicate key/);
     await expect(t.db.query("update public.life_read_links set token = $1", ["d".repeat(43)])).rejects.toThrow(
       /permission denied/,
@@ -122,8 +122,8 @@ describe("life_read_links and life_checkpoints_for_link", () => {
   });
 
   test("turning a link off stops it working", async () => {
-    await t.asUser(ashton);
-    await t.db.query("delete from public.life_read_links where user_id = $1", [ashton]);
+    await t.asUser(owner);
+    await t.db.query("delete from public.life_read_links where user_id = $1", [owner]);
     await t.asAnon();
     expect(await readLink(TOKEN)).toBeNull();
   });

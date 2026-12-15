@@ -404,7 +404,7 @@ function ReadLinkPanel({
               </button>
             </div>
             <p className="text-xs text-muted-foreground">
-              The line reads: “{instruction}” Paste it into a chat, or into your 7 AM Daily Command instructions.
+              The line reads: “{instruction}” Paste it into a chat, or into the instructions of a chat that runs on a schedule.
             </p>
           </>
         ) : (
