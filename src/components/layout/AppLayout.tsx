@@ -7,6 +7,7 @@ import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { supabase } from "@/lib/supabase-client";
 import {
   LayoutDashboard,
+  Bookmark,
   ListChecks,
   CalendarDays,
   Moon,
@@ -38,6 +39,7 @@ const navSections: NavSection[] = [
   {
     heading: "Command",
     items: [
+      { path: "/continue", label: "Continue", icon: Bookmark },
       { path: "/", label: "Daily OS", icon: LayoutDashboard },
       { path: "/tasks", label: "Tasks", icon: ListChecks },
       { path: "/calendar", label: "Calendar", icon: CalendarDays },

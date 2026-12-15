@@ -1,0 +1,14 @@
+{
+  "name": "Life OS",
+  "short_name": "Life OS",
+  "description": "Pick up where you left off.",
+  "start_url": "/continue",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f7f3ec",
+  "theme_color": "#25313c",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
