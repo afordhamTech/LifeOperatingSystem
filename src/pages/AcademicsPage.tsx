@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
@@ -30,8 +31,10 @@ import {
   EmptyStateCard,
   NextActionCard,
   PageDecisionHeader,
+  SegmentedModeTabs,
   StatusPill,
 } from "@/components/ui-kit";
+import StudyPipelinePanel from "@/components/StudyPipelinePanel";
 import {
   academicSliderColor,
   calculateAcademicPressure,
@@ -183,6 +186,14 @@ export default function AcademicsPage() {
   const [error, setError] = useState<string | null>(null);
   const remoteLoadedRef = useRef(false);
   const { syncStatus, setSyncStatus } = useSyncStatus("local");
+  const [search, setSearch] = useSearchParams();
+  const [deadlines, setDeadlines] = useState(false);
+  const device = search.get("device") === "1" || (!sessionLoading && !userId && search.get("device") !== "0");
+  const mode = deadlines ? "deadlines" : device ? "device" : "study";
+  function setMode(next: "study" | "device" | "deadlines") {
+    setDeadlines(next === "deadlines");
+    if(next !== "deadlines") setSearch({device:next==="device"?"1":"0"}, {replace:true});
+  }
 
   useEffect(() => {
     let active = true;
@@ -365,12 +376,29 @@ export default function AcademicsPage() {
   return (
     <div className="space-y-6">
       <PageDecisionHeader
-        title="Academic Risk Control"
-        question="What academic item can hurt the week if it slips?"
+        title={mode !== "deadlines" ? "Study Pipeline" : "Academic Risk Control"}
+        question={
+          mode !== "deadlines"
+            ? "Plan your week, practice with course materials and check what you can do independently."
+            : "What academic item can hurt the week if it slips?"
+        }
       >
-        <SyncBadge status={syncStatus} />
+        <SegmentedModeTabs
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "study", label: "Account" },
+            { value: "device", label: "On this device" },
+            { value: "deadlines", label: "Deadlines" },
+          ]}
+        />
+        {mode === "deadlines" ? <SyncBadge status={syncStatus} /> : null}
       </PageDecisionHeader>
 
+      {mode !== "deadlines" ? (
+        <StudyPipelinePanel device={device} key={device ? "device" : userId ?? "guest"} />
+      ) : (
+      <>
       <NextActionCard
         label="Academic pressure"
         title={`${academicPressure.category} · ${academicPressure.rawScore.toFixed(1)}`}
@@ -767,6 +795,8 @@ export default function AcademicsPage() {
 
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
