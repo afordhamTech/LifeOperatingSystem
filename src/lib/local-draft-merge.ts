@@ -64,3 +64,91 @@ export function mergeLocalDraftsWithRemote<T extends MergeableDraft>({
     itemsToUpload: sortNewestFirst(itemsToUpload),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Sign-in sync: upload this browser's drafts once a user's saved rows load.
+
+type DraftStorage = Pick<Storage, "getItem" | "setItem">;
+
+function ownerKey(cache: string) {
+  return `lifeee.draftOwner.v1.${cache}`;
+}
+
+function browserStorage(): DraftStorage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export type DraftUploadFailure<T> = { item: T; error: string };
+
+export type DraftSyncResult<T> = {
+  /** What to show and cache: the user's rows plus their drafts. */
+  items: T[];
+  /** Drafts that did not upload. They stay on this device and are tried again next load. */
+  failed: DraftUploadFailure<T>[];
+};
+
+/**
+ * Merges a cache of local drafts into the signed-in user's rows and uploads
+ * what is newer locally.
+ *
+ * - The cache remembers which account it last synced with. A cache another
+ *   account left in this browser is never uploaded into this one; it is
+ *   replaced by this user's rows. Drafts written before any sign-in have no
+ *   owner yet and are uploaded, as before.
+ * - One upload that fails (offline, refused by the server) no longer fails
+ *   the whole load: the rest still show, and the failure is returned.
+ */
+export async function syncLocalDrafts<T extends MergeableDraft>({
+  cache,
+  userId,
+  remote,
+  local,
+  upload,
+  storage = browserStorage(),
+}: {
+  cache: string;
+  userId: string;
+  remote: T[];
+  local: T[];
+  upload: (item: T) => Promise<T>;
+  storage?: DraftStorage | null;
+}): Promise<DraftSyncResult<T>> {
+  const owner = storage?.getItem(ownerKey(cache)) ?? null;
+  const mine = owner === null || owner === userId ? local : [];
+  const merged = mergeLocalDraftsWithRemote({ remote, local: mine });
+
+  const settled = await Promise.allSettled(merged.itemsToUpload.map((item) => upload(item)));
+  const uploaded = new Map<string, T>();
+  const failed: DraftUploadFailure<T>[] = [];
+  settled.forEach((result, index) => {
+    const item = merged.itemsToUpload[index];
+    if (result.status === "fulfilled") uploaded.set(item.id, result.value);
+    else
+      failed.push({
+        item,
+        error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+      });
+  });
+
+  try {
+    storage?.setItem(ownerKey(cache), userId);
+  } catch {
+    /* storage full or blocked: the next load simply checks again */
+  }
+
+  return {
+    items: merged.items.map((item) => uploaded.get(item.id) ?? item),
+    failed,
+  };
+}
+
+/** One line for a sync badge when some drafts did not upload. */
+export function describeDraftFailures(failed: DraftUploadFailure<unknown>[], noun: string): string | null {
+  if (failed.length === 0) return null;
+  const count = failed.length === 1 ? `1 ${noun}` : `${failed.length} ${noun}s`;
+  return `${count} saved on this device didn't upload (${failed[0].error}). They stay here and are retried next time.`;
+}

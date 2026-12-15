@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Droplets,
@@ -21,7 +21,7 @@ import {
 import { SyncBadge } from "@/components/SyncBadge";
 import type { NutritionLogRow } from "@/lib/supabase-types";
 import { calcNutritionStatus } from "@/lib/calculations";
-import { toDateKey } from "@/lib/date-helpers";
+import { fromDateKey, toDateKey } from "@/lib/date-helpers";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { runSupabasePersistence } from "@/lib/persistence-runner";
@@ -41,6 +41,7 @@ import {
   chooseNextFoodFix,
   type MealTemplate,
 } from "@/lib/nutrition-helpers";
+import { useToday } from "@/hooks/useToday";
 
 type NutritionForm = {
   bodyweight: number;
@@ -81,7 +82,7 @@ function rowToForm(row: NutritionLogRow): NutritionForm {
 }
 
 export default function NutritionPage() {
-  const today = useMemo(() => toDateKey(new Date()), []);
+  const today = useToday();
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
   const [form, setForm] = useState<NutritionForm>(defaultForm);
   const [history, setHistory] = useState<NutritionLogRow[]>([]);
@@ -234,7 +235,7 @@ export default function NutritionPage() {
   const chartData = history
     .filter((row) => row.bodyweight != null)
     .map((row) => ({
-      day: new Date(row.date).toLocaleDateString("en-US", { weekday: "short" }),
+      day: fromDateKey(row.date).toLocaleDateString("en-US", { weekday: "short" }),
       bodyweight: Number(row.bodyweight ?? 0),
       calories: Number(row.calories ?? 0),
     }));

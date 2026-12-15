@@ -63,6 +63,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { useToday } from "@/hooks/useToday";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import {
   fetchUniversalTasks,
@@ -72,7 +73,7 @@ import {
   type LifeeeSyncStatus,
   upsertUniversalTask,
 } from "@/lib/lifeee-persistence";
-import { mergeLocalDraftsWithRemote } from "@/lib/local-draft-merge";
+import { describeDraftFailures, syncLocalDrafts } from "@/lib/local-draft-merge";
 import { useUIMode } from "@/providers/UIModeContext";
 import {
   PageDecisionHeader,
@@ -84,6 +85,12 @@ import {
   AIActionButton,
 } from "@/components/ui-kit";
 import { parseTaskTitleInput } from "@/lib/task-nlp-parser";
+import {
+  applyCaptureTitle,
+  clearFilledFromTitle,
+  setCaptureField,
+  type CaptureDraft,
+} from "@/lib/task-capture-draft";
 import { toast } from "sonner";
 
 type PageMode = "capture" | "plan" | "review";
@@ -118,8 +125,8 @@ export default function TaskCommandPage() {
   const saveSequenceRef = useRef(0);
   const [syncStatus, setSyncStatus] = useState<LifeeeSyncStatus>("local");
   const [syncError, setSyncError] = useState<string | null>(null);
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const [draft, setDraft] = useState({
+  const today = useToday();
+  const [draft, setDraft] = useState<DraftState>({
     title: "",
     description: "",
     task_type: "Personal" as TaskType,
@@ -136,6 +143,8 @@ export default function TaskCommandPage() {
     consequence_level: "" as "" | Task["consequence_level"],
     fixed_time: "",
     recurring: false,
+    filledFromTitle: {},
+    setByHand: [],
   });
   const [copied, setCopied] = useState(false);
 
@@ -170,26 +179,22 @@ export default function TaskCommandPage() {
         const localTasks = loadTasks();
         if (!active) return;
 
-        const merged = mergeLocalDraftsWithRemote({
+        const synced = await syncLocalDrafts({
+          cache: "tasks",
+          userId,
           remote: remoteTasks,
           local: localTasks,
+          upload: (task) => upsertUniversalTask(userId, task, currentEnergyRef.current),
         });
-        const uploadedTasks =
-          merged.itemsToUpload.length > 0
-            ? await Promise.all(
-                merged.itemsToUpload.map((task) =>
-                  upsertUniversalTask(userId, task, currentEnergyRef.current),
-                ),
-              )
-            : [];
-        const uploadedById = new Map(uploadedTasks.map((task) => [task.id, task]));
-        const nextTasks = merged.items.map((task) => uploadedById.get(task.id) ?? task);
+        const nextTasks = synced.items;
+        const uploadProblem = describeDraftFailures(synced.failed, "task");
 
         if (!active) return;
         remoteLoadedRef.current = true;
         setTasks(nextTasks);
         saveTasks(nextTasks);
-        setSyncStatus("saved");
+        setSyncStatus(uploadProblem ? "error" : "saved");
+        setSyncError(uploadProblem);
       } catch (error) {
         if (!active) return;
         remoteLoadedRef.current = false;
@@ -259,7 +264,7 @@ export default function TaskCommandPage() {
       status: "inbox",
     });
     setTasks((prev) => [task, ...prev]);
-    setDraft((d) => ({ ...d, title: "", description: "", fixed_time: "" }));
+    setDraft((d) => ({ ...clearFilledFromTitle(d), title: "", description: "", fixed_time: "" }));
     void persistTask(task);
   };
 
@@ -486,12 +491,8 @@ type ListHandlers = {
   onHardDelete: (task: Task) => void;
 };
 
-type DraftState = {
-  title: string;
+type DraftState = CaptureDraft & {
   description: string;
-  task_type: TaskType;
-  due_date: string;
-  estimated_minutes: number;
   energy_required: number;
   resistance_level: number;
   urgency: number;
@@ -499,9 +500,7 @@ type DraftState = {
   consequence_if_delayed: number;
   trust_impact: number;
   time_efficiency: number;
-  priority: "" | Task["priority"];
   consequence_level: "" | Task["consequence_level"];
-  fixed_time: string;
   recurring: boolean;
 };
 
@@ -520,16 +519,7 @@ function CaptureMode({
   smartViews: ReturnType<typeof buildTaskSmartViews>;
 }) {
   const applyTitleParse = (value: string) => {
-    const parsed = parseTaskTitleInput(value);
-    setDraft((current) => ({
-      ...current,
-      title: value,
-      task_type: parsed.taskType ?? current.task_type,
-      due_date: parsed.dueDate ?? current.due_date,
-      estimated_minutes: parsed.estimatedMinutes ?? current.estimated_minutes,
-      fixed_time: parsed.fixedTime ?? current.fixed_time,
-      priority: parsed.priority ?? current.priority,
-    }));
+    setDraft((current) => applyCaptureTitle(current, value));
   };
 
   const submitIfShortcut = (event: React.KeyboardEvent<HTMLElement>) => {
@@ -537,6 +527,15 @@ function CaptureMode({
       event.preventDefault();
       addTask();
     }
+  };
+
+  // Enter in the title adds the task, like the phone keyboard's Go/Done key suggests.
+  const submitTitleOnEnter = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // Cmd/Ctrl+Enter is left to the card's shortcut so the task is added once.
+    if (event.key !== "Enter" || event.metaKey || event.ctrlKey) return;
+    if (event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    addTask();
   };
 
   return (
@@ -549,11 +548,13 @@ function CaptureMode({
             placeholder="Title (e.g. Connex Zoom, Dishes, MCAT block)"
             value={draft.title}
             onChange={(e) => applyTitleParse(e.target.value)}
+            onKeyDown={submitTitleOnEnter}
+            enterKeyHint="done"
             className="rounded-md border border-[#b9a98f] bg-[#fffdf8] px-3 py-2 text-sm shadow-inner outline-none transition focus:border-[#6b87ae] focus:ring-2 focus:ring-[#6b87ae]/20 md:col-span-2"
           />
           <select
             value={draft.task_type}
-            onChange={(e) => setDraft({ ...draft, task_type: e.target.value as TaskType })}
+            onChange={(e) => setDraft(setCaptureField(draft, "task_type", e.target.value as TaskType))}
             className="rounded-md border border-[#ddd4c6] px-3 py-2 text-sm"
           >
             {TASK_TYPES.map((t) => (
@@ -564,13 +565,13 @@ function CaptureMode({
           </select>
         </div>
         <div className="grid gap-2 text-xs md:grid-cols-3">
-          <NumField label="Due date" type="date" value={draft.due_date} onChange={(v) => setDraft({ ...draft, due_date: v as string })} />
-          <NumField label="Est. minutes" min={0} value={draft.estimated_minutes} onChange={(v) => setDraft({ ...draft, estimated_minutes: Number(v) })} />
+          <NumField label="Due date" type="date" value={draft.due_date} onChange={(v) => setDraft(setCaptureField(draft, "due_date", v as string))} />
+          <NumField label="Est. minutes" min={0} value={draft.estimated_minutes} onChange={(v) => setDraft(setCaptureField(draft, "estimated_minutes", Number(v)))} />
           <label className="flex flex-col text-[10px] uppercase tracking-wider text-[#6f685f]">
             Priority
             <select
               value={draft.priority ?? ""}
-              onChange={(e) => setDraft({ ...draft, priority: (e.target.value || null) as Task["priority"] })}
+              onChange={(e) => setDraft(setCaptureField(draft, "priority", (e.target.value || null) as Task["priority"]))}
               className="mt-1 rounded-md border border-[#ddd4c6] px-2 py-1 text-sm normal-case tracking-normal"
             >
               <option value="">Unset</option>
@@ -590,7 +591,7 @@ function CaptureMode({
               className="min-h-[70px] w-full rounded-md border border-[#ddd4c6] px-3 py-2 text-sm"
             />
             <div className="grid gap-2 md:grid-cols-6 text-xs">
-              <NumField label="Fixed time" type="time" value={draft.fixed_time} onChange={(v) => setDraft({ ...draft, fixed_time: v as string })} />
+              <NumField label="Fixed time" type="time" value={draft.fixed_time} onChange={(v) => setDraft(setCaptureField(draft, "fixed_time", v as string))} />
               <label className="flex flex-col text-[10px] uppercase tracking-wider text-[#6f685f]">
                 Cost if delayed
                 <select

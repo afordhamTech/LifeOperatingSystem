@@ -51,7 +51,7 @@ import {
   type Task,
   type TaskType,
 } from "@/lib/task-system";
-import { toDateKey } from "@/lib/date-helpers";
+import { fromDateKey, toDateKey } from "@/lib/date-helpers";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import ExecutionTruthPanel from "@/components/ExecutionTruthPanel";
 import CapacityTimeline from "@/components/CapacityTimeline";
@@ -61,7 +61,7 @@ import {
   type RealismReport,
   type PlanningSnapshot,
 } from "@/lib/planning-engine";
-import { mergeLocalDraftsWithRemote } from "@/lib/local-draft-merge";
+import { describeDraftFailures, syncLocalDrafts } from "@/lib/local-draft-merge";
 import {
   buildDailyPlanPayload,
   createLifeeeId,
@@ -81,6 +81,7 @@ import {
   upsertTimeBlock,
   upsertUniversalTask,
 } from "@/lib/lifeee-persistence";
+import { useToday } from "@/hooks/useToday";
 import {
   buildPreviewFromEditableRows,
   editableRowsFromParsed,
@@ -157,7 +158,7 @@ function makeBlockTimestamp(date: string, time: string) {
 
 export default function CalendarPage() {
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
-  const today = useMemo(() => toDateKey(), []);
+  const today = useToday();
   const [anchors, setAnchors] = useState<CalendarAnchor[]>(() => loadAnchors());
   const [tasks, setTasks] = useState<Task[]>(() => loadTasks());
   const [timeBlocks, setTimeBlocks] = useState<TimeBlock[]>(() => loadTimeBlocks());
@@ -235,48 +236,36 @@ export default function CalendarPage() {
         const localTimeBlocks = loadTimeBlocks();
         if (!active) return;
 
-        const mergedAnchors = mergeLocalDraftsWithRemote({
-          remote: remoteAnchors,
-          local: localAnchors,
-        });
-        const mergedTasks = mergeLocalDraftsWithRemote({
-          remote: remoteTasks,
-          local: localTasks,
-        });
-        const mergedTimeBlocks = mergeLocalDraftsWithRemote({
-          remote: remoteTimeBlocks,
-          local: localTimeBlocks,
-        });
-
-        const [uploadedAnchors, uploadedTasks, uploadedTimeBlocks] = await Promise.all([
-          mergedAnchors.itemsToUpload.length > 0
-            ? Promise.all(
-                mergedAnchors.itemsToUpload.map((anchor) => upsertCalendarAnchor(userId, anchor)),
-              )
-            : Promise.resolve([]),
-          mergedTasks.itemsToUpload.length > 0
-            ? Promise.all(
-                mergedTasks.itemsToUpload.map((task) =>
-                  upsertUniversalTask(userId, task, currentEnergy),
-                ),
-              )
-            : Promise.resolve([]),
-          mergedTimeBlocks.itemsToUpload.length > 0
-            ? Promise.all(
-                mergedTimeBlocks.itemsToUpload.map((block) => upsertTimeBlock(userId, block)),
-              )
-            : Promise.resolve([]),
+        const [syncedAnchors, syncedTasks, syncedTimeBlocks] = await Promise.all([
+          syncLocalDrafts({
+            cache: "calendar-anchors",
+            userId,
+            remote: remoteAnchors,
+            local: localAnchors,
+            upload: (anchor) => upsertCalendarAnchor(userId, anchor),
+          }),
+          syncLocalDrafts({
+            cache: "tasks",
+            userId,
+            remote: remoteTasks,
+            local: localTasks,
+            upload: (task) => upsertUniversalTask(userId, task, currentEnergy),
+          }),
+          syncLocalDrafts({
+            cache: "time-blocks",
+            userId,
+            remote: remoteTimeBlocks,
+            local: localTimeBlocks,
+            upload: (block) => upsertTimeBlock(userId, block),
+          }),
         ]);
-        const uploadedAnchorById = new Map(uploadedAnchors.map((anchor) => [anchor.id, anchor]));
-        const uploadedTaskById = new Map(uploadedTasks.map((task) => [task.id, task]));
-        const uploadedTimeBlockById = new Map(uploadedTimeBlocks.map((block) => [block.id, block]));
-        const nextAnchors = mergedAnchors.items.map(
-          (anchor) => uploadedAnchorById.get(anchor.id) ?? anchor,
-        );
-        const nextTasks = mergedTasks.items.map((task) => uploadedTaskById.get(task.id) ?? task);
-        const nextTimeBlocks = mergedTimeBlocks.items.map(
-          (block) => uploadedTimeBlockById.get(block.id) ?? block,
-        );
+        const nextAnchors = syncedAnchors.items;
+        const nextTasks = syncedTasks.items;
+        const nextTimeBlocks = syncedTimeBlocks.items;
+        const uploadProblem =
+          describeDraftFailures(syncedAnchors.failed, "calendar event") ??
+          describeDraftFailures(syncedTasks.failed, "task") ??
+          describeDraftFailures(syncedTimeBlocks.failed, "time block");
 
         if (!active) return;
         remoteLoadedRef.current = true;
@@ -286,7 +275,8 @@ export default function CalendarPage() {
         saveAnchors(nextAnchors);
         saveTasks(nextTasks);
         saveTimeBlocks(nextTimeBlocks);
-        setSyncStatus("saved");
+        setSyncStatus(uploadProblem ? "error" : "saved");
+        setSyncError(uploadProblem);
       } catch (error) {
         if (!active) return;
         remoteLoadedRef.current = false;
@@ -551,14 +541,14 @@ export default function CalendarPage() {
 
   const copyWeeklyReviewPrompt = () => {
     const weekStart = (() => {
-      const d = new Date(activeDate);
+      const d = fromDateKey(activeDate);
       const day = d.getDay();
       const diff = d.getDate() - day + (day === 0 ? -6 : 1);
       d.setDate(diff);
       return toDateKey(d);
     })();
     const weekEnd = (() => {
-      const d = new Date(weekStart);
+      const d = fromDateKey(weekStart);
       d.setDate(d.getDate() + 6);
       return toDateKey(d);
     })();
@@ -963,7 +953,7 @@ export default function CalendarPage() {
       });
   };
 
-  const loops = useMemo(() => listRecurringLoops(new Date(activeDate)), [activeDate]);
+  const loops = useMemo(() => listRecurringLoops(fromDateKey(activeDate)), [activeDate]);
   const visibleSyncStatus: LifeeeSyncStatus = sessionLoading
     ? "loading"
     : !hasSupabaseConfig
@@ -2429,7 +2419,7 @@ function AgendaView({
         <div key={date} className="card-surface p-4">
           <div className="flex items-center justify-between mb-2">
             <div className="text-sm font-semibold text-foreground">
-              {new Date(date).toLocaleDateString("en-US", {
+              {fromDateKey(date).toLocaleDateString("en-US", {
                 weekday: "long",
                 month: "short",
                 day: "numeric",
@@ -2503,7 +2493,7 @@ function AgendaView({
 
 function WeekView({ anchors, activeDate }: { anchors: CalendarAnchor[]; activeDate: string }) {
   const weekStart = useMemo(() => {
-    const d = new Date(activeDate);
+    const d = fromDateKey(activeDate);
     const day = d.getDay();
     const diff = d.getDate() - day + (day === 0 ? -6 : 1);
     d.setDate(diff);
@@ -2566,7 +2556,7 @@ function WeekView({ anchors, activeDate }: { anchors: CalendarAnchor[]; activeDa
 
 function MonthView({ anchors, activeDate }: { anchors: CalendarAnchor[]; activeDate: string }) {
   const cells = useMemo(() => {
-    const d = new Date(activeDate);
+    const d = fromDateKey(activeDate);
     const first = new Date(d.getFullYear(), d.getMonth(), 1);
     const start = new Date(first);
     const startDay = first.getDay();
@@ -2588,7 +2578,7 @@ function MonthView({ anchors, activeDate }: { anchors: CalendarAnchor[]; activeD
     <div className="card-surface p-4">
       <div className="flex items-center justify-between mb-3">
         <div className="text-sm font-semibold text-foreground">
-          {new Date(activeDate).toLocaleDateString("en-US", { month: "long", year: "numeric" })}
+          {fromDateKey(activeDate).toLocaleDateString("en-US", { month: "long", year: "numeric" })}
         </div>
         <div className="text-xs text-muted-foreground">
           Placeholder grid · click a day in the picker above to focus.

@@ -7,6 +7,9 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { UIModeProvider } from "@/providers/UIModeContext"
 import { Toaster } from "@/components/ui/sonner"
 import App from './App.tsx'
+import { installStaleBuildReload } from "@/lib/stale-build-reload"
+
+installStaleBuildReload()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

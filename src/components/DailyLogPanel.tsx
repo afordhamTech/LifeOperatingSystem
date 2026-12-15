@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CalendarDays,
   CheckCircle2,
@@ -10,8 +10,8 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase-client";
 import type { DailyLogRow } from "@/lib/supabase-types";
-import { toDateKey } from "@/lib/date-helpers";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
+import { useToday } from "@/hooks/useToday";
 
 type DailyLogForm = {
   mustDo: string;
@@ -69,7 +69,7 @@ function formToPayload(form: DailyLogForm) {
 }
 
 export default function DailyLogPanel() {
-  const today = useMemo(() => toDateKey(), []);
+  const today = useToday();
   const { hasSupabaseConfig: supabaseConfigured, isLoading: sessionLoading, userId } =
     useSupabaseSession();
   const [form, setForm] = useState<DailyLogForm>(defaultForm);

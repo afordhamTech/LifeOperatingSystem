@@ -22,6 +22,7 @@ import {
 } from "@/components/ui-kit";
 import { useUIMode } from "@/providers/UIModeContext";
 import { formatCurrencyInput, parseCurrencyInput } from "@/lib/money-format";
+import { toDateKey } from "@/lib/date-helpers";
 
 const STORAGE_KEY = "lifeee.money_logs.v1";
 const WEEKLY_KEY = "lifeee.money.weekly";
@@ -110,7 +111,7 @@ function hasMeaningfulMoneyDraft(entry: MoneyEntry) {
 }
 
 export default function MoneyPage() {
-  const today = new Date().toISOString().split("T")[0];
+  const today = toDateKey();
   const monthStart = `${today.slice(0, 7)}-01`;
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
   const { isSimple } = useUIMode();

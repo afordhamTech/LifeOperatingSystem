@@ -9,7 +9,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { supabase } from "@/lib/supabase-client";
-import { toDateKey, getWeekStartDateKey } from "@/lib/date-helpers";
+import { fromDateKey, getWeekStartDateKey } from "@/lib/date-helpers";
+import { useToday } from "@/hooks/useToday";
 import {
   fetchAcademicTasks,
   fetchCalendarAnchors,
@@ -76,8 +77,10 @@ export function useCanonicalPromptContext(): PromptBuilderContext {
   const enabled = Boolean(hasSupabaseConfig && userId && supabase);
   const [reloadKey, setReloadKey] = useState(0);
 
-  const today = useMemo(() => toDateKey(), []);
-  const weekStart = useMemo(() => getWeekStartDateKey(new Date()), []);
+  // This hook lives in the layout for the whole visit, so "today" must move at
+  // midnight (a phone tab left open overnight), like the MCAT block above.
+  const today = useToday();
+  const weekStart = useMemo(() => getWeekStartDateKey(fromDateKey(today)), [today]);
 
   const queryClient = useQueryClient();
   useEffect(() => {

@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router";
+import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 import AppLayout from "@/components/layout/AppLayout";
 import Login from "@/pages/Login";
 import NotFound from "@/pages/NotFound";
@@ -36,7 +37,9 @@ function RouteFallback() {
 function LayoutWrapper({ children }: { children: React.ReactNode }) {
   return (
     <AppLayout>
-      <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+      <RouteErrorBoundary>
+        <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+      </RouteErrorBoundary>
     </AppLayout>
   );
 }

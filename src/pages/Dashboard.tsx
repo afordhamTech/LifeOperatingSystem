@@ -45,7 +45,7 @@ import type {
 } from "@/lib/supabase-types";
 import { calcNutritionStatus } from "@/lib/calculations";
 import { calculateWeeklyLifeScore } from "@/lib/life-scoring";
-import { toDateKey } from "@/lib/date-helpers";
+import { fromDateKey, getWeekStartDateKey, toDateKey } from "@/lib/date-helpers";
 import { useMcatData } from "@/hooks/useMcatData";
 import { getMcatDashboardMove } from "@/lib/mcat/dashboard-move";
 import { MCAT_CONTEXT_UNAVAILABLE } from "@/lib/mcat/prompt-export";
@@ -81,6 +81,7 @@ import {
   summarizeAntiDrift,
   summarizeTaskCandidates,
 } from "@/lib/today-decision-loop";
+import { useToday } from "@/hooks/useToday";
 import {
   buildDecisionSummary,
   buildReviewedDecisionsSummary,
@@ -160,14 +161,9 @@ function rowExercises(row: WorkoutLogRow | null) {
 }
 
 export default function Dashboard() {
-  const today = useMemo(() => toDateKey(new Date()), []);
-  const weekStart = useMemo(() => {
-    const date = new Date();
-    const day = date.getDay();
-    const diff = date.getDate() - day + (day === 0 ? -6 : 1);
-    date.setDate(diff);
-    return toDateKey(date);
-  }, []);
+  // Follows the local day, so a dashboard left open overnight reloads for the new day.
+  const today = useToday();
+  const weekStart = useMemo(() => getWeekStartDateKey(fromDateKey(today)), [today]);
   const weekEnd = useMemo(() => {
     const date = new Date(`${weekStart}T00:00:00`);
     date.setDate(date.getDate() + 6);
@@ -434,7 +430,7 @@ export default function Dashboard() {
       });
 
   const sleepChartData = state.sleepWeek.map((row) => ({
-    day: new Date(row.date).toLocaleDateString("en-US", { weekday: "short" }),
+    day: fromDateKey(row.date).toLocaleDateString("en-US", { weekday: "short" }),
     readiness: Number(row.sleep_readiness ?? 0),
     hours: Number(row.hours_slept ?? 0),
   }));

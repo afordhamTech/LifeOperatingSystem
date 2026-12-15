@@ -11,7 +11,7 @@ import type {
   WorkoutLogRow,
 } from "@/lib/supabase-types";
 import { calculateWeeklyLifeScore } from "@/lib/life-scoring";
-import { getWeekStartDateKey, toDateKey } from "@/lib/date-helpers";
+import { fromDateKey, getWeekStartDateKey, toDateKey } from "@/lib/date-helpers";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import WeeklyExecutionStats from "@/components/WeeklyExecutionStats";
 import { calcNutritionStatus } from "@/lib/calculations";
@@ -61,6 +61,7 @@ import {
   PrimaryActionBar,
 } from "@/components/ui-kit";
 import { useUIMode } from "@/providers/UIModeContext";
+import { useToday } from "@/hooks/useToday";
 
 type WeeklyReviewForm = {
   academicsScore: number;
@@ -173,8 +174,9 @@ function buildSnapshot(
 }
 
 export default function WeeklyReviewPage() {
-  const today = useMemo(() => toDateKey(new Date()), []);
-  const weekStart = useMemo(() => getWeekStartDateKey(new Date()), []);
+  // Both follow the local day, so a review left open overnight moves on with it.
+  const today = useToday();
+  const weekStart = useMemo(() => getWeekStartDateKey(fromDateKey(today)), [today]);
   const { hasSupabaseConfig, isLoading: sessionLoading, userId } = useSupabaseSession();
   const { isAdvanced } = useUIMode();
   const [form, setForm] = useState<WeeklyReviewForm>(defaultForm);
@@ -390,7 +392,8 @@ export default function WeeklyReviewPage() {
         }
 
         const tasksThisWeek = allTasks.filter((task) => {
-          const dueDate = toDateKey(new Date(task.due_date));
+          // due_date is stored as UTC midnight of the chosen day.
+          const dueDate = task.due_date.slice(0, 10);
           return dueDate >= weekStartDate && dueDate <= todayDate;
         });
         const snapshot = buildSnapshot(
