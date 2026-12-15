@@ -1,802 +1,445 @@
-import { useSearchParams } from "react-router";
+// Academics: get to the real course files quickly, keep a sentence about
+// where studying stopped, and carry that into a study chat. Courses come
+// from the course folder itself and from the notes; there is nothing to set
+// up, classify or plan here. ChanceTheory sits alongside, kept apart from
+// coursework.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { toast } from "sonner";
+import { copyText, knownThreads, savedLabel } from "@/components/checkpoints/helpers";
+import { ResumeButtons, StorageLine, ThreadPicker } from "@/components/checkpoints/shared";
+import { CourseMaterials } from "@/components/school/CourseMaterials";
+import { courseFileNames, folderHint } from "@/components/school/materials";
+import { FolderStatus } from "@/components/school/FolderStatus";
+import { useCheckpoints } from "@/hooks/useCheckpoints";
+import { useSchoolFileOpener, useSchoolFolder } from "@/hooks/useSchoolFolder";
 import {
-  Bar,
-  BarChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { AlertTriangle, Loader2, Plus, Trash2 } from "lucide-react";
-import { SyncBadge } from "@/components/SyncBadge";
-import type { AcademicTaskRow } from "@/lib/supabase-types";
-import { calculateAcademicPriorityScore } from "@/lib/life-scoring";
-import { toDateKey } from "@/lib/date-helpers";
-import { useSupabaseSession } from "@/hooks/useSupabaseSession";
-import { getStatusColor } from "@/lib/status-colors";
-import { useSyncStatus } from "@/hooks/useSyncStatus";
-import { runSupabasePersistence } from "@/lib/persistence-runner";
-import {
-  deleteAcademicTask,
-  fetchAcademicTasks,
-  upsertAcademicTask,
-  upsertUniversalTask,
-  type AcademicTaskPayload,
-} from "@/lib/lifeee-persistence";
-import { makeTask } from "@/lib/task-system";
-import {
-  CollapsibleSection,
-  EmptyStateCard,
-  NextActionCard,
-  PageDecisionHeader,
-  SegmentedModeTabs,
-  StatusPill,
-} from "@/components/ui-kit";
-import StudyPipelinePanel from "@/components/StudyPipelinePanel";
-import {
-  academicSliderColor,
-  calculateAcademicPressure,
-} from "@/lib/academic-pressure";
+  CHANCE_THEORY_THREAD,
+  chanceTheoryNotes,
+  courseResumeMessage,
+  courseThreads,
+  formatMinutes,
+  isChanceTheoryThread,
+  mentionedMinutes,
+  notesForCourse,
+} from "@/lib/academics/notes";
+import { describeAge, resumeMessage } from "@/lib/checkpoints/format";
+import { latestPerThread } from "@/lib/checkpoints/merge";
+import type { CheckpointStore } from "@/lib/checkpoints/store";
+import { guessThread } from "@/lib/checkpoints/thread";
+import { GENERAL_THREAD, type StoredCheckpoint } from "@/lib/checkpoints/types";
+import type { Course } from "@/lib/school/catalog";
+import type { SchoolSnapshot, SchoolStore } from "@/lib/school/store";
 
-type AcademicTaskForm = {
-  className: string;
-  taskName: string;
-  itemType: "assignment" | "exam" | "quiz" | "lab" | "project" | "reading";
-  dueDate: string;
-  estimatedHours: number;
-  difficulty: number;
-  gradeImpact: number;
-  status: "pending" | "in_progress" | "completed";
-  notes: string;
-};
-
-const baseForm: Omit<AcademicTaskForm, "dueDate"> = {
-  className: "",
-  taskName: "",
-  itemType: "assignment",
-  estimatedHours: 1,
-  difficulty: 5,
-  gradeImpact: 5,
-  status: "pending",
-  notes: "",
-};
-
-function createDefaultForm(): AcademicTaskForm {
-  return {
-    ...baseForm,
-    dueDate: toDateKey(new Date()),
-  };
+function useMinuteClock(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
 }
 
-function estimateUrgency(dueDate: string) {
-  const daysUntilDue = Math.ceil(
-    (new Date(dueDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24),
+function NoteBody({ note }: { note: StoredCheckpoint }) {
+  const minutes = mentionedMinutes(note.body);
+  return (
+    <>
+      <p className="whitespace-pre-wrap break-words text-sm text-foreground">{note.body}</p>
+      {minutes !== null ? <p className="mt-1 text-xs text-muted-foreground">{formatMinutes(minutes)} mentioned</p> : null}
+    </>
   );
-  return Math.max(1, Math.min(10, 10 - daysUntilDue));
 }
 
-function formToRowDraft(form: AcademicTaskForm, userId: string) {
-  const priorityScore = calculateAcademicPriorityScore({
-    gradeImpact: form.gradeImpact,
-    urgency: estimateUrgency(form.dueDate),
-    difficulty: form.difficulty,
-    timeRequiredScore: Math.min(10, form.estimatedHours),
-  });
+function Composer({
+  store,
+  threads,
+  fixedThread,
+  fallbackThread,
+  placeholder,
+  label,
+}: {
+  store: CheckpointStore;
+  threads: string[];
+  fixedThread?: string;
+  fallbackThread?: string | null;
+  placeholder: string;
+  label: string;
+}) {
+  const [body, setBody] = useState("");
+  const [chosen, setChosen] = useState<string | null>(null);
+  const guessed = useMemo(() => guessThread(body, threads), [body, threads]);
+  const thread =
+    fixedThread ?? chosen ?? (guessed === GENERAL_THREAD && fallbackThread ? fallbackThread : guessed);
 
-  return {
-    id: crypto.randomUUID(),
-    user_id: userId,
-    class_name: form.className,
-    task_name: form.taskName,
-    due_date: new Date(form.dueDate).toISOString(),
-    estimated_hours: form.estimatedHours,
-    difficulty: form.difficulty,
-    grade_impact: form.gradeImpact,
-    status: form.status,
-    priority_score: priorityScore,
-    notes: academicNotesFromForm(form),
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  } satisfies AcademicTaskRow;
+  function save() {
+    const result = store.save({ body, thread, source: "app" });
+    if (result.status === "saved") {
+      setBody("");
+      setChosen(null);
+      toast(`Saved under ${result.item.thread}`, {
+        action: { label: "Undo", onClick: () => store.remove(result.item.id) },
+      });
+    } else if (result.status === "duplicate") {
+      toast("That note is already saved.");
+    } else {
+      toast.error(result.reason);
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <textarea
+        aria-label={label}
+        className="input-dark min-h-[4.5rem] w-full resize-y"
+        placeholder={placeholder}
+        value={body}
+        onChange={(event) => setBody(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && body.trim()) save();
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {fixedThread ? null : (
+          <>
+            <span className="text-muted-foreground">Saving under</span>
+            <ThreadPicker label="Course for this note" value={thread} options={threads} onChange={setChosen} />
+          </>
+        )}
+        <button type="button" className="btn-primary px-3 py-1.5 text-xs" disabled={!body.trim()} onClick={save}>
+          Save
+        </button>
+      </div>
+    </div>
+  );
 }
 
-function taskPayloadFromForm(form: AcademicTaskForm): AcademicTaskPayload {
-  const priorityScore = calculateAcademicPriorityScore({
-    gradeImpact: form.gradeImpact,
-    urgency: estimateUrgency(form.dueDate),
-    difficulty: form.difficulty,
-    timeRequiredScore: Math.min(10, form.estimatedHours),
-  });
+type CourseRow = { code: string; course: Course | null; notes: StoredCheckpoint[] };
 
-  return {
-    class_name: form.className.trim(),
-    task_name: form.taskName.trim(),
-    due_date: new Date(form.dueDate).toISOString(),
-    estimated_hours: form.estimatedHours,
-    difficulty: form.difficulty,
-    grade_impact: form.gradeImpact,
-    status: form.status,
-    priority_score: priorityScore,
-    notes: academicNotesFromForm(form),
-  };
+function CourseList({
+  rows,
+  selected,
+  now,
+  onSelect,
+}: {
+  rows: CourseRow[];
+  selected: string | null;
+  now: Date;
+  onSelect: (code: string) => void;
+}) {
+  return (
+    <ul className="divide-y divide-border">
+      {rows.map((row) => {
+        const latest = row.notes[0];
+        const minutes = latest ? mentionedMinutes(latest.body) : null;
+        const active = selected?.toLowerCase() === row.code.toLowerCase();
+        return (
+          <li key={row.code}>
+            <button
+              type="button"
+              className={`flex w-full flex-wrap items-baseline justify-between gap-x-3 py-2 text-left ${active ? "text-primary" : "text-foreground"}`}
+              aria-current={active ? "true" : undefined}
+              onClick={() => onSelect(row.code)}
+            >
+              <span className="text-sm font-medium">{row.code}</span>
+              <span className="text-xs text-muted-foreground">
+                {latest ? `last note ${describeAge(new Date(latest.saved_at), now)}` : "no notes yet"}
+                {minutes !== null ? ` · ${formatMinutes(minutes)} mentioned` : ""}
+                {row.course ? "" : " · no folder"}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
-function academicNotesFromForm(form: AcademicTaskForm) {
-  const notes = form.notes.trim();
-  const typeLine = `Type: ${form.itemType}`;
-  return notes ? `${typeLine}\n${notes}` : typeLine;
+function CoursePanel({
+  row,
+  snapshot,
+  folder,
+  store,
+  now,
+  onClose,
+}: {
+  row: CourseRow;
+  snapshot: SchoolSnapshot;
+  folder: SchoolStore;
+  store: CheckpointStore;
+  now: Date;
+  onClose: () => void;
+}) {
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [latest, ...earlier] = row.notes;
+  const files = row.course ? courseFileNames(row.course, snapshot) : [];
+  const message = courseResumeMessage(row.code, row.notes, files, savedLabel);
+  return (
+    <section className="card-surface space-y-4 p-4" aria-label={row.code}>
+      <header className="flex items-baseline justify-between gap-3">
+        <h2 className="text-lg font-semibold text-foreground">{row.code}</h2>
+        <button type="button" className="text-xs font-medium text-muted-foreground hover:text-foreground" onClick={onClose}>
+          Close
+        </button>
+      </header>
+
+      <div>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Where you left off{latest ? ` · ${describeAge(new Date(latest.saved_at), now)}` : ""}
+        </h3>
+        <div className="mt-1">{latest ? <NoteBody note={latest} /> : <p className="text-sm text-muted-foreground">No note yet.</p>}</div>
+        <ResumeButtons message={message} what="note" />
+        {earlier.length > 0 ? (
+          <div className="mt-2">
+            <button type="button" className="text-xs font-medium text-muted-foreground hover:text-foreground" onClick={() => setShowEarlier((v) => !v)}>
+              {showEarlier ? "Hide earlier notes" : `Earlier notes (${earlier.length})`}
+            </button>
+            {showEarlier ? (
+              <ol className="mt-2 space-y-3 border-t border-border pt-3">
+                {earlier.map((note) => (
+                  <li key={note.id}>
+                    <p className="text-xs text-muted-foreground">{savedLabel(note.saved_at)}</p>
+                    <div className="mt-1">
+                      <NoteBody note={note} />
+                    </div>
+                    <div className="mt-1 flex gap-3 text-xs">
+                      <button type="button" className="font-medium text-primary" onClick={() => copyText(resumeMessage(note, savedLabel(note.saved_at)))}>
+                        Copy
+                      </button>
+                      <button
+                        type="button"
+                        className="font-medium status-red"
+                        onClick={() => {
+                          const removed = store.remove(note.id);
+                          if (removed) toast("Note deleted", { action: { label: "Undo", onClick: () => store.restore(removed) } });
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Files</h3>
+        <div className="mt-2">
+          {snapshot.status !== "ready" ? (
+            <p className="text-sm text-muted-foreground">{folderHint(snapshot)}</p>
+          ) : row.course ? (
+            <CourseMaterials course={row.course} snapshot={snapshot} folder={folder} />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              There's no {row.code} folder in “{snapshot.folderName}”. Notes for it still collect here.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
 }
 
-// Bridge academic tasks into universal_tasks so they participate in the
-// canonical task system (smart views, Daily OS, Calendar Planning exports).
-// Identity is derived from the academic task id so re-saves update in place.
-function buildUniversalTaskFromAcademic(row: AcademicTaskRow) {
-  const due = row.due_date ? row.due_date.slice(0, 10) : null;
-  const estimatedMinutes = Math.max(15, Math.round((row.estimated_hours ?? 1) * 60));
-  const score = row.priority_score ?? 0;
-  const priority: "low" | "medium" | "high" | "critical" =
-    score >= 8 ? "critical" : score >= 6 ? "high" : score >= 4 ? "medium" : "low";
-  const status: "completed" | "today" | "inbox" =
-    row.status === "completed" ? "completed" : row.status === "in_progress" ? "today" : "inbox";
-  return makeTask({
-    id: `academic_${row.id}`,
-    title: row.task_name,
-    description: row.notes ?? "",
-    task_type: "Academic",
-    due_date: due,
-    estimated_minutes: estimatedMinutes,
-    priority,
-    status,
-    source: "academic",
-    generated_from: {
-      source: "academic",
-      academic_task_id: row.id,
-      class_name: row.class_name,
-      grade_impact: row.grade_impact,
-      difficulty: row.difficulty,
-    },
-  });
-}
-
-function taskPayloadFromRow(task: AcademicTaskRow): AcademicTaskPayload {
-  return {
-    id: task.id,
-    class_name: task.class_name,
-    task_name: task.task_name,
-    due_date: task.due_date,
-    estimated_hours: task.estimated_hours,
-    difficulty: task.difficulty,
-    grade_impact: task.grade_impact,
-    status: task.status,
-    priority_score: task.priority_score,
-    notes: task.notes,
-  };
+function ChanceTheorySection({
+  items,
+  store,
+  threads,
+  now,
+}: {
+  items: StoredCheckpoint[];
+  store: CheckpointStore;
+  threads: string[];
+  now: Date;
+}) {
+  const [showEarlier, setShowEarlier] = useState(false);
+  const notes = chanceTheoryNotes(items);
+  const latest = latestPerThread(notes);
+  const earlier = notes.filter((note) => !latest.some((item) => item.id === note.id));
+  return (
+    <section className="card-surface space-y-3 p-4" aria-label="ChanceTheory">
+      <header>
+        <h2 className="text-lg font-semibold text-foreground">ChanceTheory</h2>
+        <p className="text-xs text-muted-foreground">
+          Where each investigation stopped and what is still open. The thinking itself happens in your ChanceTheory chat.
+        </p>
+      </header>
+      {latest.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No ChanceTheory notes yet.</p>
+      ) : (
+        latest.map((note) => (
+          <article key={note.id} aria-label={`${note.thread} note`}>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {note.thread === CHANCE_THEORY_THREAD ? "Where you left off" : note.thread} · {describeAge(new Date(note.saved_at), now)}
+            </h3>
+            <div className="mt-1">
+              <NoteBody note={note} />
+            </div>
+            <ResumeButtons message={resumeMessage(note, savedLabel(note.saved_at))} what="note" />
+          </article>
+        ))
+      )}
+      {earlier.length > 0 ? (
+        <div>
+          <button type="button" className="text-xs font-medium text-muted-foreground hover:text-foreground" onClick={() => setShowEarlier((v) => !v)}>
+            {showEarlier ? "Hide earlier notes" : `Earlier notes (${earlier.length})`}
+          </button>
+          {showEarlier ? (
+            <ol className="mt-2 space-y-3 border-t border-border pt-3">
+              {earlier.map((note) => (
+                <li key={note.id}>
+                  <p className="text-xs text-muted-foreground">{savedLabel(note.saved_at)}</p>
+                  <div className="mt-1">
+                    <NoteBody note={note} />
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </div>
+      ) : null}
+      <Composer
+        store={store}
+        threads={threads}
+        fixedThread={CHANCE_THEORY_THREAD}
+        placeholder="Where did the investigation stop? What's still open, and what can you now do without help?"
+        label="ChanceTheory note"
+      />
+    </section>
+  );
 }
 
 export default function AcademicsPage() {
-  const { hasSupabaseConfig: supabaseConfigured, isLoading: sessionLoading, userId } =
-    useSupabaseSession();
-  const [form, setForm] = useState<AcademicTaskForm>(() => createDefaultForm());
-  const [tasks, setTasks] = useState<AcademicTaskRow[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const remoteLoadedRef = useRef(false);
-  const { syncStatus, setSyncStatus } = useSyncStatus("local");
+  const now = useMinuteClock();
+  const { snapshot: files, folder } = useSchoolFolder();
+  const { snapshot: notes, store, sessionLoading } = useCheckpoints();
   const [search, setSearch] = useSearchParams();
-  const [deadlines, setDeadlines] = useState(false);
-  const device = search.get("device") === "1" || (!sessionLoading && !userId && search.get("device") !== "0");
-  const mode = deadlines ? "deadlines" : device ? "device" : "study";
-  function setMode(next: "study" | "device" | "deadlines") {
-    setDeadlines(next === "deadlines");
-    if(next !== "deadlines") setSearch({device:next==="device"?"1":"0"}, {replace:true});
+  const navigate = useNavigate();
+  const selected = search.get("course");
+
+  // Links from before the redesign (plan steps, device mode) belong to Study tools.
+  useEffect(() => {
+    if (search.has("studyCourse") || search.has("device")) {
+      navigate(`/academics/study-tools?${search.toString()}`, { replace: true });
+    }
+  }, [navigate, search]);
+  const panel = useRef<HTMLDivElement>(null);
+  const open = useSchoolFileOpener(files, folder);
+
+  const catalog = files.catalog;
+  const folderCodes = useMemo(() => catalog?.courses.map((course) => course.code) ?? [], [catalog]);
+  const codes = useMemo(() => courseThreads(notes.items, folderCodes), [notes.items, folderCodes]);
+  const threads = useMemo(() => {
+    const list = [...codes, ...knownThreads(notes.items).filter((thread) => !codes.includes(thread))];
+    if (!list.includes(CHANCE_THEORY_THREAD)) list.push(CHANCE_THEORY_THREAD);
+    return list;
+  }, [codes, notes.items]);
+
+  const rows = useMemo(() => {
+    const byCode = new Map(catalog?.courses.map((course) => [course.code.toLowerCase(), course]) ?? []);
+    return codes
+      .filter((code) => !isChanceTheoryThread(code))
+      .map((code) => ({
+        code,
+        course: byCode.get(code.toLowerCase()) ?? null,
+        notes: notesForCourse(notes.items, { code }, codes),
+      }));
+  }, [catalog, codes, notes.items]);
+  const current = rows.filter((row) => !row.course?.archived);
+  const archived = rows.filter((row) => row.course?.archived);
+  // A course picked earlier stays open even when its folder can't be read
+  // right now, so the page says why instead of the course vanishing.
+  const selectedRow: CourseRow | null = selected
+    ? (rows.find((row) => row.code.toLowerCase() === selected.toLowerCase()) ?? {
+        code: selected,
+        course: null,
+        notes: notesForCourse(notes.items, { code: selected }, codes),
+      })
+    : null;
+
+  function select(code: string | null) {
+    setSearch(code ? { course: code } : {}, { replace: false });
+    if (code) window.setTimeout(() => panel.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
   }
 
-  useEffect(() => {
-    let active = true;
-
-    const load = async () => {
-      if (sessionLoading) {
-        setIsLoading(true);
-        setSyncStatus("waiting");
-        return;
-      }
-
-      if (!supabaseConfigured || !userId) {
-        if (!active) return;
-        remoteLoadedRef.current = false;
-        setIsLoading(false);
-        setNotice(
-          supabaseConfigured
-            ? "Not signed in. Tasks stay as a local draft until you sign in."
-            : "Sign-in is unavailable right now. Tasks stay as a local draft.",
-        );
-        setSyncStatus(supabaseConfigured ? "waiting" : "local");
-        return;
-      }
-
-      setIsLoading(true);
-      setError(null);
-      setSyncStatus("loading");
-
-      try {
-        const data = await fetchAcademicTasks(userId);
-
-        if (!active) return;
-
-        setTasks(data);
-        remoteLoadedRef.current = true;
-        setNotice("Loaded saved data.");
-        setSyncStatus("saved");
-      } catch (loadError) {
-        if (!active) return;
-        remoteLoadedRef.current = false;
-        setError(loadError instanceof Error ? loadError.message : "Unable to load academic tasks.");
-        setSyncStatus("error");
-      }
-
-      setIsLoading(false);
-    };
-
-    void load();
-
-    return () => {
-      active = false;
-    };
-  }, [sessionLoading, setSyncStatus, supabaseConfigured, userId]);
-
-  const sortedTasks = useMemo(
-    () => [...tasks].sort((a, b) => Number(b.priority_score ?? 0) - Number(a.priority_score ?? 0)),
-    [tasks],
-  );
-
-  const highRiskTasks = sortedTasks.filter(
-    (task) =>
-      Number(task.priority_score ?? 0) >= 8 ||
-      Number(task.grade_impact ?? 0) >= 8 ||
-      estimateUrgency(task.due_date) >= 8,
-  );
-
-  const chartData = sortedTasks.slice(0, 6).map((task) => ({
-    name: task.task_name.slice(0, 12),
-    score: Number(task.priority_score ?? 0),
-  }));
-  const highestRisk = highRiskTasks[0] ?? sortedTasks[0] ?? null;
-  const academicPressure = calculateAcademicPressure(sortedTasks);
-  const courseOptions = useMemo(
-    () => Array.from(new Set(sortedTasks.map((task) => task.class_name).filter(Boolean))).sort(),
-    [sortedTasks],
-  );
-
-  const handleAddTask = async () => {
-    if (!form.className.trim() || !form.taskName.trim()) return;
-
-    if (!userId) {
-      setTasks((current) => [
-        formToRowDraft(form, "local-draft"),
-        ...current,
-      ]);
-      setForm(createDefaultForm());
-      setNotice("Task added in local draft mode.");
-      setSyncStatus(supabaseConfigured ? "waiting" : "local");
-      return;
-    }
-
-    setIsSaving(true);
-    setError(null);
-    setNotice(null);
-    setSyncStatus("saving");
-
-    const result = await runSupabasePersistence({
-      hasSupabaseConfig: supabaseConfigured,
-      userId,
-      hasLoadedRemote: remoteLoadedRef.current,
-      operation: () => upsertAcademicTask(userId, taskPayloadFromForm(form)),
-    });
-
-    if (result.ok && result.data) {
-      const savedTask = result.data;
-      setTasks((current) => [savedTask, ...current]);
-      setForm(createDefaultForm());
-      setNotice("Task saved.");
-      setSyncStatus(result.status);
-      // Bridge to canonical task system; best-effort, never blocks the user.
-      void upsertUniversalTask(userId, buildUniversalTaskFromAcademic(savedTask), 6).catch(
-        () => undefined,
-      );
-    } else if (!result.ok) {
-      setError(result.error);
-      setSyncStatus(result.status);
-    }
-
-    setIsSaving(false);
-  };
-
-  const updateTaskStatus = async (
-    id: string,
-    status: "pending" | "in_progress" | "completed",
-  ) => {
-    const existingTask = tasks.find((task) => task.id === id);
-    if (!existingTask) return;
-    const nextTask = { ...existingTask, status };
-    setTasks((current) => current.map((task) => (task.id === id ? nextTask : task)));
-
-    if (!userId) {
-      setSyncStatus(supabaseConfigured ? "waiting" : "local");
-      return;
-    }
-
-    setSyncStatus("saving");
-    const result = await runSupabasePersistence({
-      hasSupabaseConfig: supabaseConfigured,
-      userId,
-      hasLoadedRemote: remoteLoadedRef.current,
-      operation: () => upsertAcademicTask(userId, taskPayloadFromRow(nextTask)),
-    });
-
-    if (result.ok) {
-      setSyncStatus(result.status);
-      // Keep bridged universal_task in sync (status + metadata).
-      void upsertUniversalTask(userId, buildUniversalTaskFromAcademic(nextTask), 6).catch(
-        () => undefined,
-      );
-    } else {
-      setError(result.error);
-      setSyncStatus(result.status);
-    }
-  };
-
-  const deleteTask = async (id: string) => {
-    setTasks((current) => current.filter((task) => task.id !== id));
-
-    if (!userId) {
-      setSyncStatus(supabaseConfigured ? "waiting" : "local");
-      return;
-    }
-
-    setSyncStatus("saving");
-    const result = await runSupabasePersistence({
-      hasSupabaseConfig: supabaseConfigured,
-      userId,
-      hasLoadedRemote: remoteLoadedRef.current,
-      operation: () => deleteAcademicTask(userId, id),
-    });
-
-    if (result.ok) {
-      setSyncStatus(result.status);
-    } else {
-      setError(result.error);
-      setSyncStatus(result.status);
-    }
-  };
+  const pages = catalog?.pages ?? [];
 
   return (
-    <div className="space-y-6">
-      <PageDecisionHeader
-        title={mode !== "deadlines" ? "Study Pipeline" : "Academic Risk Control"}
-        question={
-          mode !== "deadlines"
-            ? "Plan your week, practice with course materials and check what you can do independently."
-            : "What academic item can hurt the week if it slips?"
-        }
-      >
-        <SegmentedModeTabs
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: "study", label: "Account" },
-            { value: "device", label: "On this device" },
-            { value: "deadlines", label: "Deadlines" },
-          ]}
+    <div className="mx-auto max-w-3xl space-y-6">
+      <header className="space-y-2">
+        <h1 className="text-2xl font-semibold text-foreground">Academics</h1>
+        <FolderStatus snapshot={files} folder={folder} now={now} />
+      </header>
+
+      <section className="card-surface space-y-2 p-4" aria-label="Study note">
+        <Composer
+          store={store}
+          threads={threads}
+          fallbackThread={selectedRow?.code ?? null}
+          placeholder="What did you study, or where did you leave off? One sentence is enough."
+          label="Study note"
         />
-        {mode === "deadlines" ? <SyncBadge status={syncStatus} /> : null}
-      </PageDecisionHeader>
+        <StorageLine snapshot={notes} sessionLoading={sessionLoading} noun="notes" />
+      </section>
 
-      {mode !== "deadlines" ? (
-        <StudyPipelinePanel device={device} key={device ? "device" : userId ?? "guest"} />
-      ) : (
-      <>
-      <NextActionCard
-        label="Academic pressure"
-        title={`${academicPressure.category} · ${academicPressure.rawScore.toFixed(1)}`}
-        tone={academicPressure.category === "High" || academicPressure.category === "Critical" ? "warning" : "calm"}
-        detail={
-          highestRisk
-            ? `Highest risk: ${highestRisk.class_name} - ${highestRisk.task_name}. Next action: start the first 25 minutes or mark it in progress.`
-            : "No deadlines captured yet. Add the first course item so pressure is visible."
-        }
-      />
-
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-        <div className="lg:col-span-3 space-y-4">
-          <div className="card-surface p-4">
-            <h3 className="text-sm font-semibold text-[#25313c] mb-3">
-              ADD TASK
-            </h3>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-              <div className="col-span-2 md:col-span-1">
-                <label className="text-[10px] uppercase tracking-wider text-[#6f685f] block mb-1">
-                  Item title
-                </label>
-                <input
-                  type="text"
-                  placeholder="Problem set, exam, lab report"
-                  value={form.taskName}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, taskName: e.target.value }))
-                  }
-                  className="input-dark w-full"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#6f685f] block mb-1">
-                  Course
-                </label>
-                <input
-                  list="academic-course-options"
-                  type="text"
-                  placeholder="BIO 101"
-                  value={form.className}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, className: e.target.value }))
-                  }
-                  className="input-dark w-full"
-                />
-                <datalist id="academic-course-options">
-                  {courseOptions.map((course) => (
-                    <option key={course} value={course} />
-                  ))}
-                </datalist>
-                {form.className.trim() && !courseOptions.includes(form.className.trim()) ? (
-                  <div className="mt-1 text-[10px] text-[#8c8478]">
-                    Class name will be saved on this item: {form.className.trim()}
-                  </div>
-                ) : null}
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#6f685f] block mb-1">
-                  Type
-                </label>
-                <select
-                  value={form.itemType}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      itemType: e.target.value as AcademicTaskForm["itemType"],
-                    }))
-                  }
-                  className="input-dark w-full"
-                >
-                  <option value="assignment">Assignment</option>
-                  <option value="exam">Exam</option>
-                  <option value="quiz">Quiz</option>
-                  <option value="lab">Lab</option>
-                  <option value="project">Project</option>
-                  <option value="reading">Reading</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#6f685f] block mb-1">
-                  Due date
-                </label>
-                <input
-                  type="date"
-                  value={form.dueDate}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, dueDate: e.target.value }))
-                  }
-                  className="input-dark w-full"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#6f685f] block mb-1">
-                  Estimated hours
-                </label>
-                <input
-                  type="number"
-                  min={0.5}
-                  step={0.5}
-                  value={form.estimatedHours}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      estimatedHours: Number(e.target.value),
-                    }))
-                  }
-                  className="input-dark w-full"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#6f685f] block mb-1">
-                  Difficulty
-                </label>
-                <input
-                  type="range"
-                  min={1}
-                  max={10}
-                  value={form.difficulty}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      difficulty: Number(e.target.value),
-                    }))
-                  }
-                  className="slider-dark"
-                  style={{ accentColor: academicSliderColor(form.difficulty) }}
-                />
-                <span className="text-[10px] text-[#6f685f]">
-                  {form.difficulty}/10
-                </span>
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#6f685f] block mb-1">
-                  Grade impact
-                </label>
-                <input
-                  type="range"
-                  min={1}
-                  max={10}
-                  value={form.gradeImpact}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      gradeImpact: Number(e.target.value),
-                    }))
-                  }
-                  className="slider-dark"
-                  style={{ accentColor: academicSliderColor(form.gradeImpact) }}
-                />
-                <span className="text-[10px] text-[#6f685f]">
-                  {form.gradeImpact}/10
-                </span>
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-[#6f685f] block mb-1">
-                  Status
-                </label>
-                <select
-                  value={form.status}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      status: e.target.value as AcademicTaskForm["status"],
-                    }))
-                  }
-                  className="input-dark w-full"
-                >
-                  <option value="pending">Pending</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="completed">Completed</option>
-                </select>
-              </div>
-              <div className="md:col-span-3 col-span-2">
-                <label className="text-[10px] uppercase tracking-wider text-[#6f685f] block mb-1">
-                  Notes
-                </label>
-                <textarea
-                  className="input-dark h-20 w-full resize-none"
-                  placeholder="Why this matters, what to do first, anything useful"
-                  value={form.notes}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, notes: e.target.value }))
-                  }
-                />
-              </div>
-            </div>
-            <button
-              onClick={handleAddTask}
-              className="btn-primary mt-3 inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={isSaving || isLoading || sessionLoading}
-            >
-              {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-              Add Task
-            </button>
-          </div>
-
-          <div className="card-surface p-4">
-            <h3 className="text-sm font-semibold text-[#25313c] mb-3">
-              DEADLINES - Sorted by Grade Risk
-            </h3>
-            {error ? (
-              <div className="mb-3 rounded border border-[#c97a73]/30 bg-[#c97a73]/10 px-3 py-2 text-xs text-[#c97a73]">
-                {error}
-              </div>
-            ) : null}
-            {notice ? (
-              <div className="mb-3 rounded border border-[#ddd4c6] bg-[#fdfaf4] px-3 py-2 text-xs text-[#6f685f]">
-                {notice}
-              </div>
-            ) : null}
-            {supabaseConfigured && !userId ? (
-              <div className="mb-3 rounded border border-[#6b87ae]/30 bg-[#6b87ae]/10 px-3 py-2 text-xs text-[#6b87ae]">
-                Not signed in yet. Draft mode is
-                still available.
-              </div>
-            ) : null}
-            {!supabaseConfigured ? (
-              <div className="mb-3 rounded border border-[#c39a4e]/30 bg-[#c39a4e]/10 px-3 py-2 text-xs text-[#c39a4e]">
-                Sign-in is unavailable right now. Tasks stay local until you sign in.
-              </div>
-            ) : null}
-            <div className="space-y-1">
-              {sortedTasks.map((task) => {
-                const score = Number(task.priority_score ?? 0);
-                const daysUntil = Math.ceil(
-                  (new Date(task.due_date).getTime() - new Date().getTime()) /
-                    (1000 * 60 * 60 * 24),
-                );
-                return (
-                  <div
-                    key={task.id}
-                    className={`flex items-center gap-3 px-3 py-3 rounded-md border-b border-[#e3d8c9] hover:bg-[#f0ebe2] transition-colors ${
-                      task.status === "completed" ? "opacity-50" : ""
-                    }`}
-                  >
-                    <span
-                      className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0"
-                      style={{
-                        backgroundColor: `${getStatusColor(score)}20`,
-                        color: getStatusColor(score),
-                      }}
-                    >
-                      {score.toFixed(1)}
-                    </span>
-                    <select
-                      value={task.status}
-                      onChange={(e) =>
-                        updateTaskStatus(
-                          task.id,
-                          e.target.value as AcademicTaskForm["status"],
-                        )
-                      }
-                      className="bg-[#f0ebe2] border border-[#ddd4c6] rounded text-[10px] text-[#6f685f] px-1 py-0.5 flex-shrink-0"
-                    >
-                      <option value="pending">Pending</option>
-                      <option value="in_progress">In Progress</option>
-                      <option value="completed">Done</option>
-                    </select>
-                    <div className="flex-1 min-w-0">
-                      <div
-                        className={`text-sm truncate ${
-                          task.status === "completed"
-                            ? "line-through text-[#6f685f]"
-                            : "text-[#25313c]"
-                        }`}
-                      >
-                        {task.task_name}
-                      </div>
-                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                        <span className="text-[10px] px-1.5 py-0.5 bg-[#6b87ae]/10 text-[#6b87ae] rounded">
-                          {task.class_name}
-                        </span>
-                        <span className="text-[10px] text-[#6f685f]">
-                          {daysUntil <= 0
-                            ? "Due today"
-                            : daysUntil === 1
-                              ? "1 day left"
-                              : `${daysUntil} days`}
-                        </span>
-                        <span className="text-[10px] text-[#6f685f]">
-                          {Number(task.estimated_hours ?? 0)}h
-                        </span>
-                        <span className="text-[10px] text-[#6f685f]">
-                          {task.notes ? "Notes saved" : "No notes"}
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => deleteTask(task.id)}
-                      className="text-[#8c8478] hover:text-[#c97a73] transition-colors flex-shrink-0"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                );
-              })}
-            {sortedTasks.length === 0 && !isLoading ? (
-              <EmptyStateCard
-                missing="No academic items captured yet."
-                nextAction="Add one course deadline with an estimated hour count."
-                why="Academic risk control needs due dates and grade impact before it can protect study time."
-              />
-            ) : null}
-            </div>
-          </div>
-        </div>
-
-        <div className="lg:col-span-2 space-y-4">
-          <div className="card-surface p-4">
-            <div className="flex items-center gap-2 mb-3">
-              <AlertTriangle size={14} className="text-[#c97a73]" />
-              <h3 className="text-sm font-semibold text-[#c97a73]">
-                GRADE RISK ALERT
-              </h3>
-            </div>
-            {highRiskTasks.length > 0 ? (
-              <div className="space-y-2">
-                {highRiskTasks.slice(0, 5).map((task) => (
-                  <div
-                    key={task.id}
-                    className="flex items-start gap-2 text-xs"
-                  >
-                    <div className="w-1.5 h-1.5 rounded-full bg-[#c97a73] mt-1 flex-shrink-0" />
-                    <div>
-                      <span className="text-[#25313c]">{task.class_name}</span>
-                      <span className="text-[#6f685f]">
-                        {" "}
-                        — {task.task_name} (P:{Number(task.priority_score ?? 0).toFixed(1)})
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[#6a9a74]">
-                No high-risk items detected. Keep monitoring due dates and workload.
-              </p>
-            )}
-          </div>
-
-          <div className="card-surface p-4">
-            <h3 className="text-sm font-semibold text-[#25313c] mb-3">
-              STUDY PLAN
-            </h3>
-            <div className="space-y-2 text-xs text-[#6f685f]">
-              <div className="flex items-center justify-between gap-3 rounded-md bg-[#f0ebe2] px-3 py-2">
-                <span>Courses</span>
-                <StatusPill tone="info">
-                  {new Set(sortedTasks.map((task) => task.class_name)).size}
-                </StatusPill>
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-md bg-[#f0ebe2] px-3 py-2">
-                <span>Deadlines</span>
-                <StatusPill tone={sortedTasks.length > 0 ? "info" : "warning"}>
-                  {sortedTasks.length}
-                </StatusPill>
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-md bg-[#f0ebe2] px-3 py-2">
-                <span>Grade risk</span>
-                <StatusPill tone={academicPressure.category === "High" || academicPressure.category === "Critical" ? "danger" : "neutral"}>
-                  {academicPressure.category}
-                </StatusPill>
-              </div>
-            </div>
-          </div>
-
-          <CollapsibleSection title="Priority breakdown" defaultOpen={false}>
-            <h3 className="text-sm font-semibold text-[#25313c] mb-3">
-              PRIORITY BREAKDOWN
-            </h3>
-            {chartData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={chartData}>
-                  <XAxis dataKey="name" stroke="#8c8478" fontSize={10} />
-                  <YAxis domain={[0, 10]} stroke="#8c8478" fontSize={10} />
-                  <Tooltip
-                    contentStyle={{
-                      background: "#f0ebe2",
-                      border: "1px solid rgba(111,104,95,0.18)",
-                      fontSize: "11px",
-                    }}
-                  />
-                  <ReferenceLine y={8} stroke="#6a9a74" strokeDasharray="3 3" />
-                  <Bar dataKey="score" fill="#6b87ae" radius={[2, 2, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-[220px] flex items-center justify-center text-sm text-[#8c8478]">
-                Add a few tasks to see the priority spread.
-              </div>
-            )}
-          </CollapsibleSection>
-
-        </div>
+      <div ref={panel}>
+        {selectedRow ? (
+          <CoursePanel
+            key={selectedRow.code}
+            row={selectedRow}
+            snapshot={files}
+            folder={folder}
+            store={store}
+            now={now}
+            onClose={() => select(null)}
+          />
+        ) : null}
       </div>
-      </>
-      )}
+
+      <section aria-label="Courses">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Courses</h2>
+        {rows.length === 0 ? (
+          <p className="mt-2 text-sm text-muted-foreground">
+            {files.status === "ready"
+              ? `No course folders found in “${files.folderName}”. Folders named like a course code (BIO 101) or holding a "packets" folder show up here.`
+              : "Courses appear here from your course folder and from your notes."}
+          </p>
+        ) : (
+          <CourseList rows={current} selected={selected} now={now} onSelect={select} />
+        )}
+        {archived.length > 0 ? (
+          <details className="mt-2">
+            <summary className="cursor-pointer text-sm text-muted-foreground">Archived ({archived.length})</summary>
+            <CourseList rows={archived} selected={selected} now={now} onSelect={select} />
+          </details>
+        ) : null}
+      </section>
+
+      {pages.length > 0 ? (
+        <section aria-label="Pages">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Pages in your folder</h2>
+          <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+            {pages.map((page) => (
+              <li key={page.path}>
+                <button type="button" className="text-sm text-primary underline-offset-2 hover:underline" onClick={() => void open(page.path)}>
+                  {page.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <ChanceTheorySection items={notes.items} store={store} threads={threads} now={now} />
+
+      <p className="text-xs text-muted-foreground">
+        The earlier study pipeline, plans and course inbox are under{" "}
+        <Link to="/academics/study-tools" className="font-medium text-primary underline-offset-2 hover:underline">
+          Study tools
+        </Link>{" "}
+        until you decide whether to keep them. Anything saved there is untouched.
+      </p>
     </div>
   );
 }
