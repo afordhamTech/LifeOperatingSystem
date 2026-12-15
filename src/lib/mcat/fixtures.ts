@@ -13,6 +13,7 @@ export const MCAT_PREVIEW_SCENARIOS = {
   "in-progress": "Day in progress",
   "needs-logging": "Done, needs logging",
   stale: "Far behind",
+  returning: "Back after months away",
   complete: "Plan complete",
 } as const;
 
@@ -91,6 +92,32 @@ export function buildMcatPreviewSnapshot(scenario: McatPreviewScenario, today: s
         error("e3", "2026-05-19", ACID_BASE, "Careless error", true),
         error("e4", "2026-05-21", CARS_MAIN, "Main idea miss"),
       ],
+    });
+  }
+
+  if (scenario === "returning") {
+    // Seeded seven months ago and left: two odd days done and never logged,
+    // and one day opened two weeks ago and never finished.
+    const start = addDays(today, -225);
+    let days = plan(start, today).map((d) => {
+      if (d.template_day_index === 1) return { ...d, status: "completed" as const, completed_at: `${addDays(start, 19)}T01:53:00Z` };
+      if (d.template_day_index >= 11 && d.template_day_index <= 13) {
+        return { ...d, status: "completed" as const, completed_at: `${addDays(start, 12)}T19:13:00Z` };
+      }
+      return d;
+    });
+    days = days.map((d) => (d.template_day_index === 2 ? { ...d, status: "in_progress", started_at: `${addDays(today, -13)}T17:11:00Z` } : d));
+    const opened = days.find((d) => d.template_day_index === 2)!;
+    return getMcatControlCenterSnapshot({
+      ...base,
+      planInstance: planInstance(start),
+      occurrences: days,
+      sessions: [
+        session("s1", addDays(start, 3), ACID_BASE, 35, 12, 9),
+        session("s2", addDays(start, 10), BUFFERS, 40, 10, 5),
+        session("s3", addDays(start, 18), BUFFERS, 25, 8, 5),
+      ],
+      tasks: [makeTask({ title: opened.title, mcat_occurrence_id: opened.id, status: "today", task_type: "MCAT" })],
     });
   }
 

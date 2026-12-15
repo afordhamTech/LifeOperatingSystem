@@ -6,7 +6,6 @@ import { ActiveSessionCard } from "@/components/mcat/ActiveSessionCard";
 import { CarsTab } from "@/components/mcat/CarsTab";
 import { LogSessionDialog, type McatLogRequest } from "@/components/mcat/LogSessionDialog";
 import { NeedsLoggingPanel } from "@/components/mcat/NeedsLoggingPanel";
-import { OverduePanel } from "@/components/mcat/OverduePanel";
 import { MoveOccurrenceDialog, RestartPlanDialog, SkipOccurrenceDialog } from "@/components/mcat/PlanDayDialogs";
 import { PlanScheduleCard } from "@/components/mcat/PlanScheduleCard";
 import { PlanStateCard } from "@/components/mcat/PlanStateCard";
@@ -198,10 +197,12 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
 
       <PlanStateCard
         planState={snapshot.planState}
+        pickUp={snapshot.pickUp}
         committedTask={committedTask}
         busy={busyKey === "command"}
         onSeed={() => void act("command", mcat.seedPlan)}
         onRestart={() => setRestartOpen(true)}
+        onPickUp={() => void act("command", mcat.pickUpFromToday)}
       />
 
       <TodayCommandCard
@@ -244,16 +245,6 @@ function ControlCenter({ mcat, snapshot }: { mcat: UseMcatControlCenter; snapsho
           if (o) logPlanDay(o);
         }}
         onDismiss={(id) => void act(id, () => mcat.dismissLogging(id))}
-      />
-
-      <OverduePanel
-        overdue={snapshot.overdue}
-        isStale={snapshot.planState.isStale}
-        busyId={busyKey}
-        onDoNow={(id) => void act(id, () => mcat.startOccurrence(id))}
-        onReschedule={setMoveId}
-        onSkip={setSkipId}
-        onRestart={() => setRestartOpen(true)}
       />
 
       <WeeklyProgressCard weekly={snapshot.weeklyProgress} />

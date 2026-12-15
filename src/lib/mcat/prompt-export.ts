@@ -50,7 +50,7 @@ export function buildMcatPromptBlock(input: McatPromptBlockInput): string | unde
     lines.push(
       `MCAT: Phase 0 day ${p.dayIndex ?? "?"}/70 (week ${p.weekIndex ?? "?"}), ${p.daysCompleted} done, ` +
         `${plural(p.daysBehind, "day")} behind.` +
-        (p.isStale ? " The plan is far behind — consider restarting it from a new date." : ""),
+        (p.isStale ? " The MCAT page can lay the remaining days out again from today; finished days stay." : ""),
     );
   }
   lines.push(`This week: ${w.minutesDone}/${w.minutesTarget} min, ${w.daysCompleted}/${w.daysScheduled} plan days done.`);

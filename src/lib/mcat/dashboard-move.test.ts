@@ -22,10 +22,10 @@ describe("getMcatDashboardMove (Daily OS MCAT line)", () => {
     expect(move.detail).toContain(snapshot.today.command.guidance);
   });
 
-  test("a stale plan points to restarting it", () => {
+  test("a plan left for weeks points to picking it up from today, without counting missed days", () => {
     const move = getMcatDashboardMove(buildMcatPreviewSnapshot("stale", "2026-12-03"), ok);
-    expect(move.detail).toMatch(/behind/);
-    expect(move.detail).toMatch(/restart/i);
+    expect(move.detail).toMatch(/pick up your plan from today/i);
+    expect(move.detail).not.toMatch(/behind|catch up/i);
   });
 
   test("with no MCAT data (signed out) it still gives a sensible start", () => {

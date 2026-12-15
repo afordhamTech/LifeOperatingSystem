@@ -1,5 +1,6 @@
 // Shared MCAT Study Control Center types (spec §8, §15.7). Types only.
 import type { CarsEntry, McatErrorLog, McatSession, McatTopic, McatTopicStatus } from "@/lib/mcat/foundation";
+import type { McatPickUp } from "@/lib/mcat/pick-up";
 import type { McatPlanOccurrence } from "@/lib/mcat/plan";
 import type { Task } from "@/lib/task-system";
 
@@ -100,6 +101,9 @@ export type McatControlCenterSnapshot = {
   today: McatTodaySlice;
   weeklyProgress: McatWeeklyProgress;
   overdue: McatPlanOccurrence[];
+  /** "Pick up from today", offered while unstarted plan days are dated before today. */
+  pickUp: McatPickUp | null;
+  /** Days finished in the last week and not logged yet; older ones aren't asked about. */
   needsLogging: McatPlanOccurrence[];
   metrics: McatMetrics;
   weakTopics: McatTopic[];

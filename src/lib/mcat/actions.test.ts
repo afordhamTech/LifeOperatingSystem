@@ -563,3 +563,58 @@ describe("third review fixes: every pause records when it happened", () => {
   });
 });
 
+
+describe("pick up from today", () => {
+  const dayAfter = (dateKey: string, n: number) => {
+    const d = new Date(`${dateKey}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+
+  test("moves every day left onto one date each from today, with each date's local midnight as the due time", async () => {
+    const { actions } = setup();
+    const result = await actions.pickUpFromToday();
+    expect(result).toEqual({ moved: 70, startsOn: "2026-06-15", endsOn: "2026-08-23" });
+    expect(repo.rpcMoveOccurrence).toHaveBeenCalledTimes(70);
+    expect(repo.rpcMoveOccurrence).toHaveBeenCalledWith(days[0].id, "2026-06-15", new Date("2026-06-15T00:00:00").toISOString());
+    expect(repo.rpcMoveOccurrence).toHaveBeenCalledWith(days[69].id, "2026-08-23", new Date("2026-08-23T00:00:00").toISOString());
+  });
+
+  test("plans from the newest load, so a second press after a partial run moves only what is left", async () => {
+    // The first press moved days 1-10 onto Jun 15-24 before failing; days 11-14 are still behind.
+    const partial = days.map((d, i) => (i < 10 ? { ...d, planned_date: dayAfter("2026-06-15", i) } : d));
+    const { actions } = setup({ latestPlan: { occurrences: partial, sessions: [] } });
+    const result = await actions.pickUpFromToday();
+    expect(result).toEqual({ moved: 60, startsOn: "2026-06-15", endsOn: "2026-08-23" });
+    expect(repo.rpcMoveOccurrence).not.toHaveBeenCalledWith(days[0].id, expect.anything(), expect.anything());
+    expect(repo.rpcMoveOccurrence).toHaveBeenCalledWith(days[10].id, "2026-06-25", expect.any(String));
+  });
+
+  test("a timer on a day that starts over stops there, keeping its minutes, as with Reschedule", async () => {
+    const started = 1_000_000 - 20 * 60_000;
+    const occurrences = days.map((d, i) => (i === 0 ? { ...d, status: "in_progress" as const, started_at: "2026-06-10T15:00:00Z" } : d));
+    const timer = { topicId: "x", elapsedMs: 0, isRunning: true, lastResumedAt: started, startedAt: started, occurrenceId: days[0].id };
+    const { actions, timer: store } = setup({ occurrences, timer });
+    await actions.pickUpFromToday();
+    expect(store.current).toMatchObject({ occurrenceId: null, detachedFrom: days[0].id, isRunning: false, elapsedMs: 20 * 60_000 });
+  });
+
+  test("a failure stops further moves and says how far it got", async () => {
+    let calls = 0;
+    vi.mocked(repo.rpcMoveOccurrence).mockImplementation(async () => {
+      calls += 1;
+      if (calls === 10) throw new Error("network down");
+    });
+    const { actions } = setup();
+    await expect(actions.pickUpFromToday()).rejects.toThrow(/^moved \d+ of 70 days, then network down\. Press it again to move the rest\.$/);
+    expect(calls).toBeLessThan(15);
+    vi.mocked(repo.rpcMoveOccurrence).mockImplementation(async () => undefined);
+  });
+
+  test("nothing dated before today: nothing to do", async () => {
+    const onTime = days.map((d, i) => ({ ...d, planned_date: dayAfter("2026-06-15", i) }));
+    const { actions } = setup({ occurrences: onTime });
+    expect(await actions.pickUpFromToday()).toBeNull();
+    expect(repo.rpcMoveOccurrence).not.toHaveBeenCalled();
+  });
+});

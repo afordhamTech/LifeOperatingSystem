@@ -42,7 +42,7 @@ describe("buildMcatPromptBlock (spec §7, §14.7)", () => {
     const days = generateMcatPhase0PlanOccurrences("2026-05-01", { today: "2026-05-01", planInstanceId: "plan-1" });
     const block = buildMcatPromptBlock({ snapshot: snap({ occurrences: days }), status: "ready", failedQueries: [] }) ?? "";
     expect(block).toMatch(/33 days behind/);
-    expect(block).toMatch(/restart/i);
+    expect(block).toMatch(/again from today/);
   });
 
   test("partial and stale data carry a warning naming what is missing", () => {

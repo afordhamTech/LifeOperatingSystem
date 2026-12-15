@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { localMidnightIso } from "../materialize";
+import { planMcatPickUp } from "../pick-up";
+import type { McatPlanOccurrence } from "../plan";
 import { createMcatTestDb, type McatTestDb } from "./test-db";
 
 // Behavioral tests for the MCAT RPCs against embedded Postgres with
@@ -527,6 +530,55 @@ describe("mcat_move_occurrence", () => {
     await expect(
       rpc("mcat_move_occurrence", { p_occurrence_id: occurrences[0].id, p_new_date: "2026-06-20", p_due_at: null }),
     ).rejects.toThrow(/is completed, so it cannot be rescheduled/);
+  });
+});
+
+describe("pick up from today (planMcatPickUp through mcat_move_occurrence)", () => {
+  type PickUpRow = OccurrenceRow & { started_at: string | null };
+
+  async function planDays(userId: string): Promise<PickUpRow[]> {
+    return adminQuery<PickUpRow>(
+      `select o.id, o.template_day_index, o.status, o.planned_date::text as planned_date, o.linked_task_id,
+              o.completed_at::text as completed_at, o.started_at::text as started_at,
+              o.moved_from_date::text as moved_from_date, o.skipped_reason
+         from public.mcat_plan_occurrences o where o.user_id = $1 order by o.template_day_index`,
+      [userId],
+    );
+  }
+
+  async function pickUp(userId: string, today: string) {
+    const plan = planMcatPickUp((await planDays(userId)) as unknown as McatPlanOccurrence[], today);
+    await t.asUser(userId);
+    for (const m of plan?.moves ?? []) {
+      await rpc("mcat_move_occurrence", { p_occurrence_id: m.occurrenceId, p_new_date: m.to, p_due_at: localMidnightIso(m.to) });
+    }
+    return plan;
+  }
+
+  test("a plan left since May: days left go one a day from today, the day started earlier starts over, finished days stay", async () => {
+    const { userId, occurrences } = await seededUser("2026-05-04");
+    await rpc("mcat_mark_done", { p_occurrence_id: occurrences[0].id });
+    await t.asUser(userId);
+    await rpc("mcat_start_occurrence", { p_occurrence_id: occurrences[1].id, p_task: taskPayload() });
+    // As if day 1 was finished in May and day 2 opened on Dec 2 (the RPCs stamp now()).
+    await adminQuery("update public.mcat_plan_occurrences set completed_at = '2026-05-23T01:53:00Z' where id = $1", [occurrences[0].id]);
+    await adminQuery("update public.mcat_plan_occurrences set started_at = '2026-12-02T17:11:00Z' where id = $1", [occurrences[1].id]);
+
+    const plan = await pickUp(userId, "2026-12-15");
+    expect(plan).toMatchObject({ daysBehind: 68, dayCount: 69, startsOn: "2026-12-15", endsOn: "2027-02-21" });
+
+    const after = await planDays(userId);
+    expect(after[0]).toMatchObject({ status: "completed", planned_date: "2026-05-04", moved_from_date: null });
+    expect(after[1]).toMatchObject({ status: "planned", planned_date: "2026-12-15", moved_from_date: "2026-05-05" });
+    expect(after.slice(1).map((o) => o.planned_date)).toEqual(
+      Array.from({ length: 69 }, (_, i) => addDays("2026-12-15", i)),
+    );
+    // The started day's Daily OS task follows it to today.
+    const [task] = await tasksFor(userId);
+    expect(task).toMatchObject({ mcat_occurrence_id: occurrences[1].id, status: "scheduled" });
+    expect(new Date(task.due_date as string).toISOString()).toBe(localMidnightIso("2026-12-15"));
+    // Nothing is behind any more, so nothing is offered.
+    expect(planMcatPickUp((await planDays(userId)) as unknown as McatPlanOccurrence[], "2026-12-15")).toBeNull();
   });
 });
 

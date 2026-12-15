@@ -22,6 +22,7 @@ import {
   type McatReplacedTimer,
 } from "@/lib/mcat/timer";
 import { createMcatTimerReader, createMcatTimerSync, watchMcatTimerReads } from "@/lib/mcat/timer-sync";
+import { formatDayLabel } from "@/lib/mcat/ui-format";
 import { notifyLifeeeDataChanged } from "@/lib/prompt-context-events";
 
 const wallClock = () => Date.now();
@@ -220,6 +221,22 @@ export function useMcatControlCenter() {
       run("Skipping the day", (a) => a.skipOccurrence(occurrenceId, reason), true),
     moveOccurrence: (occurrenceId: string, newDate: string) =>
       run("Rescheduling the day", (a) => a.moveOccurrence(occurrenceId, newDate), true),
+    pickUpFromToday: (): Promise<void> =>
+      run(
+        "Picking up from today",
+        async (a) => {
+          try {
+            const result = await a.pickUpFromToday();
+            if (result) toast.success(`Picked up from today. The plan now runs to ${formatDayLabel(result.endsOn)}.`);
+          } catch (error) {
+            // Days moved before the failure are saved: reload them, so the page
+            // and a second press start from what is there now.
+            void queryClient.invalidateQueries({ queryKey });
+            throw error;
+          }
+        },
+        true,
+      ),
     dismissLogging: (occurrenceId: string) => run("Clearing the day", (a) => a.dismissLogging(occurrenceId)),
     logSession: (input: McatLogSessionInput) => run("Logging the session", (a) => a.logSession(input)),
     addError: (input: { topicId: string; type: string; note: string }) => run("Logging the error", (a) => a.addError(input)),
