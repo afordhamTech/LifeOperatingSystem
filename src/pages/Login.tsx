@@ -29,6 +29,15 @@ function getOAuthUrl() {
   }
 }
 
+// Supabase refuses a sign-in link for an unknown email when sign-up is off.
+function isSignupRefused(error: { message: string; code?: string }) {
+  return (
+    error.code === "otp_disabled" ||
+    error.code === "signup_disabled" ||
+    /signups? not allowed/i.test(error.message)
+  );
+}
+
 export default function Login() {
   const navigate = useNavigate();
   const oauthUrl = getOAuthUrl();
@@ -96,21 +105,34 @@ export default function Login() {
     setError(null);
     setMessage(null);
 
+    // A sign-in link only signs in. Without this, an email with no account
+    // (a typo, or a second address) silently creates a new, empty account,
+    // and this browser's saved drafts then try to upload into it.
+    const creating = mode === "sign-up";
     const { error: authError } = await supabase.auth.signInWithOtp({
       email: email.trim(),
       options: {
         emailRedirectTo: window.location.origin,
+        shouldCreateUser: creating,
       },
     });
 
     setIsSubmitting(false);
 
     if (authError) {
-      setError(authError.message);
+      setError(
+        !creating && isSignupRefused(authError)
+          ? "No account uses that email. Check the address, or choose Sign up to create a new account."
+          : authError.message,
+      );
       return;
     }
 
-    setMessage("Check your email for the login link.");
+    setMessage(
+      creating
+        ? "Check your email for the link that creates your account."
+        : "Check your email for the login link.",
+    );
   };
 
   return (

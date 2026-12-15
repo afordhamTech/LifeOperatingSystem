@@ -61,7 +61,7 @@ import {
   type RealismReport,
   type PlanningSnapshot,
 } from "@/lib/planning-engine";
-import { mergeLocalDraftsWithRemote } from "@/lib/local-draft-merge";
+import { describeDraftFailures, syncLocalDrafts } from "@/lib/local-draft-merge";
 import {
   buildDailyPlanPayload,
   createLifeeeId,
@@ -236,48 +236,36 @@ export default function CalendarPage() {
         const localTimeBlocks = loadTimeBlocks();
         if (!active) return;
 
-        const mergedAnchors = mergeLocalDraftsWithRemote({
-          remote: remoteAnchors,
-          local: localAnchors,
-        });
-        const mergedTasks = mergeLocalDraftsWithRemote({
-          remote: remoteTasks,
-          local: localTasks,
-        });
-        const mergedTimeBlocks = mergeLocalDraftsWithRemote({
-          remote: remoteTimeBlocks,
-          local: localTimeBlocks,
-        });
-
-        const [uploadedAnchors, uploadedTasks, uploadedTimeBlocks] = await Promise.all([
-          mergedAnchors.itemsToUpload.length > 0
-            ? Promise.all(
-                mergedAnchors.itemsToUpload.map((anchor) => upsertCalendarAnchor(userId, anchor)),
-              )
-            : Promise.resolve([]),
-          mergedTasks.itemsToUpload.length > 0
-            ? Promise.all(
-                mergedTasks.itemsToUpload.map((task) =>
-                  upsertUniversalTask(userId, task, currentEnergy),
-                ),
-              )
-            : Promise.resolve([]),
-          mergedTimeBlocks.itemsToUpload.length > 0
-            ? Promise.all(
-                mergedTimeBlocks.itemsToUpload.map((block) => upsertTimeBlock(userId, block)),
-              )
-            : Promise.resolve([]),
+        const [syncedAnchors, syncedTasks, syncedTimeBlocks] = await Promise.all([
+          syncLocalDrafts({
+            cache: "calendar-anchors",
+            userId,
+            remote: remoteAnchors,
+            local: localAnchors,
+            upload: (anchor) => upsertCalendarAnchor(userId, anchor),
+          }),
+          syncLocalDrafts({
+            cache: "tasks",
+            userId,
+            remote: remoteTasks,
+            local: localTasks,
+            upload: (task) => upsertUniversalTask(userId, task, currentEnergy),
+          }),
+          syncLocalDrafts({
+            cache: "time-blocks",
+            userId,
+            remote: remoteTimeBlocks,
+            local: localTimeBlocks,
+            upload: (block) => upsertTimeBlock(userId, block),
+          }),
         ]);
-        const uploadedAnchorById = new Map(uploadedAnchors.map((anchor) => [anchor.id, anchor]));
-        const uploadedTaskById = new Map(uploadedTasks.map((task) => [task.id, task]));
-        const uploadedTimeBlockById = new Map(uploadedTimeBlocks.map((block) => [block.id, block]));
-        const nextAnchors = mergedAnchors.items.map(
-          (anchor) => uploadedAnchorById.get(anchor.id) ?? anchor,
-        );
-        const nextTasks = mergedTasks.items.map((task) => uploadedTaskById.get(task.id) ?? task);
-        const nextTimeBlocks = mergedTimeBlocks.items.map(
-          (block) => uploadedTimeBlockById.get(block.id) ?? block,
-        );
+        const nextAnchors = syncedAnchors.items;
+        const nextTasks = syncedTasks.items;
+        const nextTimeBlocks = syncedTimeBlocks.items;
+        const uploadProblem =
+          describeDraftFailures(syncedAnchors.failed, "calendar event") ??
+          describeDraftFailures(syncedTasks.failed, "task") ??
+          describeDraftFailures(syncedTimeBlocks.failed, "time block");
 
         if (!active) return;
         remoteLoadedRef.current = true;
@@ -287,7 +275,8 @@ export default function CalendarPage() {
         saveAnchors(nextAnchors);
         saveTasks(nextTasks);
         saveTimeBlocks(nextTimeBlocks);
-        setSyncStatus("saved");
+        setSyncStatus(uploadProblem ? "error" : "saved");
+        setSyncError(uploadProblem);
       } catch (error) {
         if (!active) return;
         remoteLoadedRef.current = false;

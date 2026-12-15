@@ -73,7 +73,7 @@ import {
   type LifeeeSyncStatus,
   upsertUniversalTask,
 } from "@/lib/lifeee-persistence";
-import { mergeLocalDraftsWithRemote } from "@/lib/local-draft-merge";
+import { describeDraftFailures, syncLocalDrafts } from "@/lib/local-draft-merge";
 import { useUIMode } from "@/providers/UIModeContext";
 import {
   PageDecisionHeader,
@@ -179,26 +179,22 @@ export default function TaskCommandPage() {
         const localTasks = loadTasks();
         if (!active) return;
 
-        const merged = mergeLocalDraftsWithRemote({
+        const synced = await syncLocalDrafts({
+          cache: "tasks",
+          userId,
           remote: remoteTasks,
           local: localTasks,
+          upload: (task) => upsertUniversalTask(userId, task, currentEnergyRef.current),
         });
-        const uploadedTasks =
-          merged.itemsToUpload.length > 0
-            ? await Promise.all(
-                merged.itemsToUpload.map((task) =>
-                  upsertUniversalTask(userId, task, currentEnergyRef.current),
-                ),
-              )
-            : [];
-        const uploadedById = new Map(uploadedTasks.map((task) => [task.id, task]));
-        const nextTasks = merged.items.map((task) => uploadedById.get(task.id) ?? task);
+        const nextTasks = synced.items;
+        const uploadProblem = describeDraftFailures(synced.failed, "task");
 
         if (!active) return;
         remoteLoadedRef.current = true;
         setTasks(nextTasks);
         saveTasks(nextTasks);
-        setSyncStatus("saved");
+        setSyncStatus(uploadProblem ? "error" : "saved");
+        setSyncError(uploadProblem);
       } catch (error) {
         if (!active) return;
         remoteLoadedRef.current = false;
