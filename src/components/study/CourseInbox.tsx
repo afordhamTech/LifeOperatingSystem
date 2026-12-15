@@ -57,7 +57,13 @@ function seedPlans(inbox: Inbox) {
   }
 }
 
-type Props = { value: Inbox | null; onChange: (data: Inbox | null) => void };
+type Props = {
+  value: Inbox | null;
+  onChange: (
+    data: Inbox | null,
+    folder: FileSystemDirectoryHandle | null
+  ) => void;
+};
 export default function CourseInbox({ value, onChange }: Props) {
   const [message, setMessage] = useState("");
   const [linked, setLinked] = useState(false);
@@ -68,7 +74,7 @@ export default function CourseInbox({ value, onChange }: Props) {
   const sequence = useRef(0);
   const picker = (window as Picker).showDirectoryPicker;
   const accept = useCallback(
-    async (input: File, id: number) => {
+    async (input: File, id: number, dir: FileSystemDirectoryHandle | null) => {
       if (input.size > 96 * 1024 * 1024) throw Error();
       const data = readInbox(JSON.parse(await input.text()));
       if (sequence.current !== id) return;
@@ -79,7 +85,7 @@ export default function CourseInbox({ value, onChange }: Props) {
       } catch {
         setMessage("Could not add saved schedules. Check browser storage.");
       }
-      onChange(data);
+      onChange(data, dir);
     },
     [onChange]
   );
@@ -101,7 +107,7 @@ export default function CourseInbox({ value, onChange }: Props) {
           manual ||
           fingerprint.current !== input.lastModified + "-" + input.size
         )
-          await accept(input, id);
+          await accept(input, id, current);
       } catch {
         if (id === sequence.current)
           setMessage(
@@ -154,7 +160,7 @@ export default function CourseInbox({ value, onChange }: Props) {
       }
       const source =
         input ?? (await (await dir!.getFileHandle(filename)).getFile());
-      await accept(source, id);
+      await accept(source, id, dir);
       if (id !== sequence.current) return;
       folder.current = dir;
       setLinked(!!dir);
@@ -177,7 +183,7 @@ export default function CourseInbox({ value, onChange }: Props) {
     folder.current = null;
     fingerprint.current = "";
     setLinked(false);
-    onChange(null);
+    onChange(null, null);
     setMessage("");
     try {
       await stored(null);
@@ -195,9 +201,10 @@ export default function CourseInbox({ value, onChange }: Props) {
           <p className="mt-1 text-xs text-muted-foreground">
             {value
               ? [
-                  value.active +
-                    " active " +
-                    (value.active === 1 ? "class" : "classes"),
+                  value.packets.length +
+                    (value.packets.length === 1
+                      ? " study packet"
+                      : " study packets"),
                   value.saved +
                     " saved " +
                     (value.saved === 1 ? "folder" : "folders"),
@@ -284,7 +291,7 @@ export default function CourseInbox({ value, onChange }: Props) {
           open={value.problems.length <= 3}
         >
           <summary className="cursor-pointer font-semibold">
-            Check connections and coverage ({value.problems.length})
+            Check saved materials ({value.problems.length})
           </summary>
           <ul className="mt-1 list-disc pl-4">
             {value.problems.map(p => (
@@ -300,15 +307,13 @@ export default function CourseInbox({ value, onChange }: Props) {
           How updates and privacy work
         </summary>
         <p className="mt-2 max-w-2xl leading-relaxed">
-          The Mac helper checks active Canvas classes and matched Hedy topics
-          every four hours while you’re logged in. Open Connect Life OS Sources
-          in School/Planning for account setup. In Chrome, link just the
-          dedicated inbox folder. This page rechecks it on focus and every two
-          minutes while visible. Other browsers can open life-os-sources.json as
-          a one-time snapshot. Live Canvas files are linked. Saved documents can
-          include text excerpts. Quiz links never start attempts. Archived
-          material can include older versions. Unlinking removes the connection
-          and keeps your saved plans.
+          Create a packet in Codex, then attach its PDF in your own ChatGPT
+          conversation. In Chrome, link only the Life OS Course Inbox folder.
+          When you return, this page checks for newly indexed packets. You can
+          also open life-os-sources.json once and use the original PDF from
+          School. To reindex saved exports or packets, open Refresh Life OS in
+          School/Planning. Nothing is sent to ChatGPT automatically. Unlinking
+          keeps your schedules and saved chat links.
         </p>
       </details>
     </section>

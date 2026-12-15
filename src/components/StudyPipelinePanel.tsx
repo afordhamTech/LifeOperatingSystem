@@ -2,6 +2,7 @@ import { localPlans } from "@/lib/study/plan-library";
 import { useSearchParams } from "react-router";
 import { StudyPlans } from "@/components/study/StudyPlans";
 import { useStudyPlans } from "@/hooks/useStudyPlans";
+import PacketChat from "@/components/study/PacketChat";
 import CourseInbox from "@/components/study/CourseInbox";
 import type { Inbox } from "@/lib/study/inbox";
 import { studyPriorities } from "@/lib/study-tracking";
@@ -196,9 +197,12 @@ export default function StudyPipelinePanel({
   const requestedCourse = params.get("studyCourse");
   const library = useStudyPlans(userId, sessionLoading, device);
   const [inbox, setInbox] = useState<Inbox | null>(null);
+  const [packetFolder, setPacketFolder] =
+    useState<FileSystemDirectoryHandle | null>(null);
   const refreshPlans = library.refresh;
   const updateInbox = useCallback(
-    (next: Inbox | null) => {
+    (next: Inbox | null, folder: FileSystemDirectoryHandle | null) => {
+      setPacketFolder(folder);
       setInbox(next);
       void refreshPlans();
     },
@@ -855,6 +859,21 @@ export default function StudyPipelinePanel({
             ]}
           />
 
+          {device && section === "plan" && (
+            <PacketChat
+              key={"chat-" + course.id}
+              course={course.course_name}
+              courseId={course.id}
+              packets={
+                inbox?.packets.filter(
+                  p =>
+                    p.course === course.course_name &&
+                    course.id === "sync-saved-" + p.course.replace(" ", "-")
+                ) ?? []
+              }
+              folder={packetFolder}
+            />
+          )}
           {section === "plan" ? (
             <StudyPlans
               key={course.id}

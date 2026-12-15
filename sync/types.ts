@@ -21,13 +21,6 @@ export type SchoolCourse = {
   code: string;
   term: string | null;
   active: boolean;
-  topicId?: string;
   canvas: SourceBatch;
   hedy: SourceBatch;
-};
-export type SchoolSnapshot = {
-  schema: "life-os-sources/1";
-  checkedAt: string;
-  warnings: string[];
-  courses: SchoolCourse[];
 };

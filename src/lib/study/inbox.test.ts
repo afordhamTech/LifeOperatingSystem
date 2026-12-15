@@ -9,9 +9,85 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { savedCourses } from "../../../sync/archive";
-import { readInbox } from "./inbox";
+import { chatAddress, readInbox } from "./inbox";
 
 describe("device inbox", () => {
+  it("accepts private chat links only and removes URL parameters", () => {
+    const link = "https://chatgpt.com/c/12345678-aaaa";
+    expect(chatAddress(link + "?extra=1#private")).toBe(link);
+    for (const value of [
+      "javascript:alert(1)",
+      "https://chatgpt.com.evil.invalid/c/12345678",
+      "https://chatgpt.com/share/12345678",
+      "https://fake@chatgpt.com/c/12345678",
+      "https://chatgpt.com/",
+    ])
+      expect(chatAddress(value)).toBeNull();
+  });
+  it("recognizes named local study guides separately from draft and answer files", () => {
+    const root = mkdtempSync(join(tmpdir(), "book-"));
+    try {
+      const dir = join(root, "School/ART 110/Study/Unit 1");
+      const dest = join(root, "inbox");
+      mkdirSync(dir, { recursive: true });
+      mkdirSync(dest);
+      for (const name of [
+        "Unit Study Guide",
+        "Final Answer Key",
+        "Draft Study Packet",
+        "Exam Study Packet",
+        "Written Assignment",
+      ]) {
+        writeFileSync(
+          join(dir, "ART 110 - " + name + ".pdf"),
+          "%PDF-1.4 sample" + name
+        );
+      }
+      const first = savedCourses(root, undefined, {}, dest);
+      expect(first.packets.map(p => p.state)).toEqual(["saved", "saved"]);
+      const next = savedCourses(root, first, {}, dest);
+      expect(next.packets).toEqual(first.packets);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it("indexes a packet by course, rejects traversal and keeps the prior good PDF", () => {
+    const root = mkdtempSync(join(tmpdir(), "study-pdf-"));
+    try {
+      const folder = join(root, "School/ART 110/Study/Unit 1");
+      const dest = join(root, "inbox");
+      mkdirSync(folder, { recursive: true });
+      mkdirSync(dest);
+      const meta = {
+        schema: "exam-prep/1",
+        course: "ART-110",
+        packet: "Unit.pdf",
+        state: "partial",
+      };
+      const put = (packet: string) =>
+        writeFileSync(
+          join(folder, "study.json"),
+          JSON.stringify({ ...meta, packet })
+        );
+      writeFileSync(join(folder, "Unit.pdf"), "%PDF-1.4 example");
+      put("Unit.pdf");
+      const saved = savedCourses(root, undefined, {}, dest);
+      const snapshot = readInbox({
+        ...saved,
+        courses: [],
+        schema: "life-os-sources/1",
+        checkedAt: "2026-12-12T00:00:00Z",
+        warnings: [],
+      });
+      expect(snapshot.packets[0].file).toBe("Unit.pdf");
+      put("../other.pdf");
+      const newer = savedCourses(root, saved, {}, dest);
+      expect(newer.archiveWarnings).toHaveLength(1);
+      expect(newer.packets).toEqual(saved.packets);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it("scopes saved material, keeps old snapshots on failure and isolates same-name terms", () => {
     const root = mkdtempSync(join(tmpdir(), "inbox-"));
     try {

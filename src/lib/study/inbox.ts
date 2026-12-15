@@ -42,7 +42,39 @@ const courses = z
     })
   )
   .max(1000);
+const packet = z.object({
+  id: z.string().regex(/^[a-f0-9]{24}$/),
+  course: text,
+  title: text,
+  file: z
+    .string()
+    .regex(/^[^/\\]{1,240}\.pdf$/i)
+    .refine(s => [...s].every(c => c.charCodeAt(0) >= 32)),
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  state: z.enum(["ready", "partial", "saved"]),
+  location: text,
+});
+export type Packet = z.infer<typeof packet>;
+
+export function chatAddress(raw: string) {
+  try {
+    const url = new URL(raw);
+    if (
+      url.origin !== "https://chatgpt.com" ||
+      url.username ||
+      url.password ||
+      !/^\/(?:g\/[a-zA-Z0-9_-]+\/)?c\/[a-zA-Z0-9-]{8,100}\/?$/.test(
+        url.pathname
+      )
+    )
+      return null;
+    return url.origin + url.pathname;
+  } catch {
+    return null;
+  }
+}
 const snapshot = z.object({
+  packets: z.array(packet).default([]),
   schema: z.literal("life-os-sources/1"),
   checkedAt: z.iso.datetime(),
   warnings,
@@ -91,15 +123,22 @@ export function readInbox(json: unknown) {
     const term = c.active ? (c.term ?? "Canvas") : c.term || "Previous term";
     const label = c.code.trim().slice(0, 120);
     const count = c.canvas.items.length + c.hedy.items.length;
+    const packetCount = !c.active
+      ? data.packets.filter(p => p.course === label).length
+      : 0;
     const planCount = plans.filter(p => p.course === label).length;
     labels.set(
       id,
-      term +
+      (packetCount
+        ? packetCount + (packetCount === 1 ? " packet" : " packets")
+        : term) +
         (count
           ? " · " + count
           : !c.active && planCount
             ? " · Plan"
-            : " · No sources")
+            : packetCount
+              ? ""
+              : " · No sources")
     );
     classes.push({
       ...stamp,
@@ -158,6 +197,7 @@ export function readInbox(json: unknown) {
     labels,
     sources,
     seeds,
+    packets: data.packets,
     problems: [...new Set(problems)],
     checkedAt: data.checkedAt,
     active: active.length,
