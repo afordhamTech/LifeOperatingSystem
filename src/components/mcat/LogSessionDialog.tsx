@@ -68,7 +68,6 @@ function LogSessionForm({
   const [attempted, setAttempted] = useState(0);
   const [correct, setCorrect] = useState(0);
   const [flashcards, setFlashcards] = useState(0);
-  const [confidenceBefore, setConfidenceBefore] = useState<number | null>(null);
   const [confidenceAfter, setConfidenceAfter] = useState<number | null>(null);
   const [mistakes, setMistakes] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
@@ -96,7 +95,8 @@ function LogSessionForm({
         minutes,
         questionsAttempted: attempted,
         questionsCorrect: Math.min(correct, attempted),
-        confidenceBefore,
+        // Not asked for: rating it after the session is a guess about the past.
+        confidenceBefore: null,
         confidenceAfter,
         mistakeTypes: mistakes.filter((m) => choices.includes(m)),
         notes: notes.trim(),
@@ -139,10 +139,7 @@ function LogSessionForm({
         {correct > attempted ? (
           <p className="text-xs text-amber-700 dark:text-amber-300">Correct can't exceed attempted; it will be saved as {attempted}.</p>
         ) : null}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <ConfidenceField label="Confidence before" value={confidenceBefore} onChange={setConfidenceBefore} />
-          <ConfidenceField label="Confidence after" value={confidenceAfter} onChange={setConfidenceAfter} />
-        </div>
+        <ConfidenceField label="Confidence after" value={confidenceAfter} onChange={setConfidenceAfter} />
         <div>
           <div className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground">
             Mistake types {isCarsTopic(topic) ? "(CARS)" : "(MCAT)"}

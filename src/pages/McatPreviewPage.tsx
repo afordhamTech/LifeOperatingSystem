@@ -60,6 +60,7 @@ export default function McatPreviewPage() {
     },
     skipOccurrence: saved,
     moveOccurrence: saved,
+    pickUpFromToday: saved,
     dismissLogging: saved,
     logSession: saved,
     addError: saved,

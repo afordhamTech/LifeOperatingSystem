@@ -5,8 +5,10 @@
 import { getWeekStartDateKey, toDateKey } from "@/lib/date-helpers";
 import { getFoundationProgress, getMcatSummary, getStudyStreak, type McatFoundationState } from "@/lib/mcat/foundation";
 import { MCAT_PHASE_0_TEMPLATE } from "@/lib/mcat/phase-0-template";
+import { planMcatPickUp } from "@/lib/mcat/pick-up";
 import { successConditionForLearningType, type McatPlanOccurrence } from "@/lib/mcat/plan";
 import { rankRecentErrors, rankWeakTopics } from "@/lib/mcat/ranking";
+import { formatDayLabel } from "@/lib/mcat/ui-format";
 import type {
   McatControlCenterSnapshot,
   McatPlanState,
@@ -16,8 +18,13 @@ import type {
 } from "@/lib/mcat/types";
 
 const TOTAL_DAYS = 70;
-/** Days behind at which the page offers to restart the plan (spec §15.1). */
+/** Days behind at which the plan counts as far behind (spec §15.1). */
 export const MCAT_STALE_DAYS_BEHIND = 7;
+/**
+ * How long a finished, unlogged day is still asked about. Past a week the
+ * results are hard to recall, so the page stops asking; the day stays done.
+ */
+export const MCAT_LOGGING_WINDOW_DAYS = 7;
 
 /** Not started and not finished: what overdue detection counts (spec §8). */
 function isOpen(o: McatPlanOccurrence): boolean {
@@ -37,10 +44,6 @@ function weekKey(dateKey: string): string {
 function weekTarget(weekIndex: number | null): number | null {
   if (weekIndex == null) return null;
   return MCAT_PHASE_0_TEMPLATE.weekly_minute_targets[weekIndex - 1] ?? null;
-}
-
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 /** The chronological queue position: in progress, else the first open day. */
@@ -83,10 +86,9 @@ function buildPlanState(input: McatSnapshotInput, behind: McatPlanOccurrence[]):
   } else if (status === "complete") {
     explanation = `Phase 0 is finished: ${completed} of 70 days done${skipped ? `, ${skipped} skipped` : ""}.`;
   } else {
-    explanation =
-      `Day ${dayIndex} of 70 · Week ${weekIndex} · ${completed} done · ` +
-      (daysBehind === 0 ? "on track" : `${plural(daysBehind, "day")} behind`) +
-      (target ? ` · this week targets ${target} min` : "");
+    // How far behind the dates are is the pick-up offer's business, not a
+    // number to carry around (see pick-up.ts).
+    explanation = `Day ${dayIndex} of 70 · Week ${weekIndex} · ${completed} done` + (daysBehind === 0 ? " · on track" : "");
   }
 
   return {
@@ -122,6 +124,15 @@ export function planDayStudyDate(occurrence: Pick<McatPlanOccurrence, "completed
 
 function needsLog(o: McatPlanOccurrence, logged: Set<string>): boolean {
   return o.status === "completed" && !logged.has(o.id) && !o.logging_dismissed_at;
+}
+
+/** Finished within MCAT_LOGGING_WINDOW_DAYS of today (a day with no finish time counts). */
+function finishedRecently(o: McatPlanOccurrence, today: string): boolean {
+  const finished = localDateOf(o.completed_at);
+  if (!finished) return true;
+  const cutoff = new Date(`${today}T12:00:00`);
+  cutoff.setDate(cutoff.getDate() - MCAT_LOGGING_WINDOW_DAYS);
+  return finished >= toDateKey(cutoff);
 }
 
 function currentOccurrence(input: McatSnapshotInput, logged: Set<string>): McatPlanOccurrence | null {
@@ -177,19 +188,27 @@ function buildTodayCommand(
     topic: occurrence.topic,
     learningType: occurrence.learning_type,
     dayLabel,
-    why:
-      `${dayLabel} keeps Phase 0 chronological: start it, finish it, then advance.` +
-      (overdue ? ` It was planned for ${occurrence.planned_date}.` : ""),
+    // No "it was planned for May 22": the old date only says what didn't happen.
+    why: `${dayLabel} keeps Phase 0 chronological: start it, finish it, then advance.`,
     successCondition: successConditionForLearningType(occurrence.learning_type, occurrence.topic),
   };
   if (occurrence.status === "in_progress") {
-    return { ...base, primaryAction: "Mark done", state: "in_progress", guidance: "Finish this block, then mark it done." };
+    const startedOn = localDateOf(occurrence.started_at);
+    return {
+      ...base,
+      primaryAction: "Mark done",
+      state: "in_progress",
+      guidance:
+        startedOn && startedOn < input.today
+          ? `You started this on ${formatDayLabel(startedOn)}. Mark it done if you finished it.`
+          : "Finish this block, then mark it done.",
+    };
   }
   if (occurrence.status === "completed") {
     return { ...base, primaryAction: "Log results", state: "completed_needs_logging", guidance: "Log what happened while it's fresh." };
   }
   if (overdue) {
-    return { ...base, primaryAction: "Start (catch up)", state: "overdue", guidance: "Catch up in order, one day at a time." };
+    return { ...base, primaryAction: "Start", state: "overdue", guidance: "Next in your plan." };
   }
   const loggedToday =
     input.sessions.some((s) => s.date === input.today) || input.carsEntries.some((c) => c.date === input.today);
@@ -244,7 +263,7 @@ export function getMcatControlCenterSnapshot(input: McatSnapshotInput): McatCont
     .filter((o) => isOpen(o) && o.planned_date < input.today)
     .sort((a, b) => a.planned_date.localeCompare(b.planned_date) || byDayIndex(a, b));
   const needsLogging = input.occurrences
-    .filter((o) => needsLog(o, logged))
+    .filter((o) => needsLog(o, logged) && finishedRecently(o, input.today))
     .sort((a, b) => (b.completed_at ?? "").localeCompare(a.completed_at ?? "") || byDayIndex(a, b));
 
   const planState = buildPlanState(input, overdue);
@@ -280,6 +299,7 @@ export function getMcatControlCenterSnapshot(input: McatSnapshotInput): McatCont
     },
     weeklyProgress: buildWeeklyProgress(input, planState),
     overdue,
+    pickUp: planMcatPickUp(input.occurrences, input.today),
     needsLogging,
     metrics: {
       foundationProgressPct: getFoundationProgress(state),

@@ -84,7 +84,7 @@ export function studyAgenda(
 
 export function studyLink({ courseId, plan }: StoredPlan, step: StudyStep) {
   return (
-    "/academics?" +
+    "/academics/study-tools?" +
     new URLSearchParams({
       studyCourse: courseId,
       plan: plan.id,

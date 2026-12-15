@@ -7,6 +7,7 @@ import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { supabase } from "@/lib/supabase-client";
 import {
   LayoutDashboard,
+  Bookmark,
   ListChecks,
   CalendarDays,
   Moon,
@@ -38,6 +39,7 @@ const navSections: NavSection[] = [
   {
     heading: "Command",
     items: [
+      { path: "/continue", label: "Continue", icon: Bookmark },
       { path: "/", label: "Daily OS", icon: LayoutDashboard },
       { path: "/tasks", label: "Tasks", icon: ListChecks },
       { path: "/calendar", label: "Calendar", icon: CalendarDays },
@@ -340,7 +342,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           {!user ? (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/45 px-4 py-3 text-sm text-muted-foreground">
               <span>
-                {location.pathname === "/academics"
+                {location.pathname === "/academics/study-tools"
                   ? "Device schedules stay in this browser. Sign in to use account features."
                   : "You're viewing draft mode. Log in to save your progress and unlock all features."}
               </span>

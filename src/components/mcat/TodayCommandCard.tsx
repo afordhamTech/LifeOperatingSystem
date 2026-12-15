@@ -48,9 +48,9 @@ export function TodayCommandCard({
               <span className="rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
                 {command.dayLabel}
               </span>
-              {occurrence ? (
+              {occurrence && (occurrence.status === "in_progress" || occurrence.status === "completed") ? (
                 <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-semibold capitalize text-muted-foreground">
-                  {command.state === "overdue" ? "overdue" : occurrence.status.replace(/_/g, " ")}
+                  {occurrence.status.replace(/_/g, " ")}
                 </span>
               ) : null}
             </div>

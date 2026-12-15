@@ -67,8 +67,28 @@ describe("plan state (spec §8, §15.1)", () => {
     expect(snap.overdue).toHaveLength(31);
     expect(snap.overdue[0].template_day_index).toBe(1);
     expect(snap.today.command.state).toBe("overdue");
-    expect(snap.today.command.why).toMatch(/planned for 2026-05-01/);
-    expect(snap.today.command.guidance).toMatch(/Catch up/);
+  });
+
+  test("coming back to a plan left behind: the next day and one way back, not a list of missed days", () => {
+    const snap = getMcatControlCenterSnapshot(input({ today: "2026-06-01", occurrences: plan("2026-05-01"), planInstance: instance }));
+    expect(snap.today.command).toMatchObject({ state: "overdue", primaryAction: "Start", guidance: "Next in your plan." });
+    expect(snap.today.command.why).not.toMatch(/planned for|2026-05/);
+    expect(snap.planState.explanation).toBe("Day 1 of 70 · Week 1 · 0 done");
+    expect(snap.pickUp).toMatchObject({ daysBehind: 31, dayCount: 70, startsOn: "2026-06-01", endsOn: "2026-08-09" });
+    expect(snap.pickUp?.next.template_day_index).toBe(1);
+  });
+
+  test("on schedule there is nothing to pick up", () => {
+    expect(getMcatControlCenterSnapshot(input({ occurrences: plan(), planInstance: instance })).pickUp).toBeNull();
+  });
+
+  test("a day started on an earlier day says when, so the person can tell whether it was finished", () => {
+    const days = withStatus(plan(), [0], "in_progress", { started_at: "2026-06-02T15:00:00Z" });
+    const snap = getMcatControlCenterSnapshot(input({ today: "2026-06-05", occurrences: days, planInstance: instance }));
+    expect(snap.today.command).toMatchObject({ state: "in_progress", primaryAction: "Mark done" });
+    expect(snap.today.command.guidance).toBe("You started this on Jun 2. Mark it done if you finished it.");
+    const sameDay = getMcatControlCenterSnapshot(input({ today: "2026-06-02", occurrences: days, planInstance: instance }));
+    expect(sameDay.today.command.guidance).toBe("Finish this block, then mark it done.");
   });
 });
 
@@ -113,6 +133,14 @@ describe("overdue and needs logging (spec §14.1)", () => {
     }));
     expect(snap.needsLogging.map((o) => o.id)).toEqual([days[1].id]);
     expect(snap.overdue.map((o) => o.id)).not.toContain(days[1].id);
+  });
+
+  test("a day finished more than a week ago is no longer asked about; it stays done", () => {
+    const days = withStatus(plan(), [0], "completed", { completed_at: "2026-06-01T20:00:00Z" })
+      .map((d, i) => (i === 1 ? { ...d, status: "completed" as const, completed_at: "2026-06-02T20:00:00Z" } : d));
+    const snap = getMcatControlCenterSnapshot(input({ today: "2026-06-09", occurrences: days, planInstance: instance }));
+    expect(snap.needsLogging.map((o) => o.template_day_index)).toEqual([2]);
+    expect(snap.planState.daysCompleted).toBe(2);
   });
 
   test("a rescheduled day is not overdue before its new date", () => {

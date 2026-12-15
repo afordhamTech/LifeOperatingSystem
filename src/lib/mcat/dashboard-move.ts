@@ -38,9 +38,11 @@ export function getMcatDashboardMove(
   const minutes = command.estimatedMinutes ? ` (${command.estimatedMinutes} min)` : "";
   return {
     title: command.dayLabel ? `${command.primaryAction}: ${command.label}` : command.label,
+    // After time away, the way back is one tap on the MCAT page, not a count
+    // of missed days.
     detail:
-      plan.status === "active" && plan.isStale
-        ? `You're ${plan.daysBehind} days behind. Open MCAT to restart the plan or catch up. ${command.guidance}`
+      plan.status === "active" && plan.isStale && snapshot.pickUp
+        ? "Pick up your plan from today on the MCAT page."
         : `${command.guidance}${minutes}`,
     topic: command.topic ?? snapshot.weakTopics[0]?.title ?? gated.topic,
   };

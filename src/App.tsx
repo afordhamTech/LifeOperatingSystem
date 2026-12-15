@@ -7,8 +7,11 @@ import NotFound from "@/pages/NotFound";
 // Code-split heavy route pages so the initial bundle only carries the
 // shell + Login. Each route loads on first navigation and is then cached.
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const ContinuePage = lazy(() => import("@/pages/ContinuePage"));
 const SleepPage = lazy(() => import("@/pages/SleepPage"));
 const AcademicsPage = lazy(() => import("@/pages/AcademicsPage"));
+const StudyToolsPage = lazy(() => import("@/pages/StudyToolsPage"));
+const SchoolViewerPage = lazy(() => import("@/pages/SchoolViewerPage"));
 const McatFoundationPage = lazy(() => import("@/pages/McatFoundationPage"));
 const WorkoutPage = lazy(() => import("@/pages/WorkoutPage"));
 const NutritionPage = lazy(() => import("@/pages/NutritionPage"));
@@ -46,8 +49,11 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/" element={<LayoutWrapper><Dashboard /></LayoutWrapper>} />
+      <Route path="/continue" element={<LayoutWrapper><ContinuePage /></LayoutWrapper>} />
       <Route path="/sleep" element={<LayoutWrapper><SleepPage /></LayoutWrapper>} />
       <Route path="/academics" element={<LayoutWrapper><AcademicsPage /></LayoutWrapper>} />
+      <Route path="/academics/study-tools" element={<LayoutWrapper><StudyToolsPage /></LayoutWrapper>} />
+      <Route path="/academics/open" element={<Suspense fallback={null}><SchoolViewerPage /></Suspense>} />
       <Route path="/mcat" element={<LayoutWrapper><McatFoundationPage /></LayoutWrapper>} />
       {McatPreviewPage ? (
         <Route path="/mcat/preview" element={<LayoutWrapper><McatPreviewPage /></LayoutWrapper>} />

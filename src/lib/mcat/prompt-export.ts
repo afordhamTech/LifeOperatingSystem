@@ -50,7 +50,7 @@ export function buildMcatPromptBlock(input: McatPromptBlockInput): string | unde
     lines.push(
       `MCAT: Phase 0 day ${p.dayIndex ?? "?"}/70 (week ${p.weekIndex ?? "?"}), ${p.daysCompleted} done, ` +
         `${plural(p.daysBehind, "day")} behind.` +
-        (p.isStale ? " The plan is far behind — consider restarting it from a new date." : ""),
+        (p.isStale ? " The MCAT page can lay the remaining days out again from today; finished days stay." : ""),
     );
   }
   lines.push(`This week: ${w.minutesDone}/${w.minutesTarget} min, ${w.daysCompleted}/${w.daysScheduled} plan days done.`);
@@ -145,7 +145,8 @@ export function fillMcatTutorPrompt(snapshot: McatControlCenterSnapshot, topicId
     `Questions attempted: ${topic?.questionsAttempted ?? 0}`,
     `Questions correct: ${topic?.questionsCorrect ?? 0}`,
     `Mistake types: ${latest?.mistakeTypes.length ? latest.mistakeTypes.join(", ") : "none logged"}`,
-    `Confidence before: ${confidence(latest?.confidenceBefore)}`,
+    // No longer asked for; older sessions may still have it.
+    ...(latest?.confidenceBefore != null ? [`Confidence before: ${confidence(latest.confidenceBefore)}`] : []),
     `Confidence after: ${confidence(latest?.confidenceAfter)}`,
     `Notes: ${latest?.notes?.trim() || "none"}`,
     "",

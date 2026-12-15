@@ -9,6 +9,7 @@ import {
   type McatTopicStatus,
 } from "@/lib/mcat/foundation";
 import { buildOccurrenceTaskPayload, localMidnightIso } from "@/lib/mcat/materialize";
+import { planMcatPickUp, type McatPickUpMove } from "@/lib/mcat/pick-up";
 import { applyErrorToTopic, applySessionToTopic, topicToProgressRow } from "@/lib/mcat/progress";
 import {
   deleteMcatCarsEntry,
@@ -41,6 +42,40 @@ import {
 } from "@/lib/mcat/timer";
 import { topicIdForOccurrence } from "@/lib/mcat/topic-map";
 import type { McatControlCenterSnapshot, McatPlanInstance } from "@/lib/mcat/types";
+
+/** What "Pick up from today" did: the days moved, and where the plan now runs. */
+export type McatPickUpResult = { moved: number; startsOn: string; endsOn: string } | null;
+
+/** Moves at once for "Pick up from today": quick, without flooding the API. */
+const PICK_UP_CONCURRENCY = 4;
+
+/**
+ * Runs every move, a few at a time. On a failure it starts no more, lets the
+ * ones under way finish, and says how far it got. Each move is one row, so a
+ * partial run leaves a consistent plan that a second run completes.
+ */
+async function moveDays(moves: McatPickUpMove[], move: (m: McatPickUpMove) => Promise<void>): Promise<number> {
+  let next = 0;
+  let moved = 0;
+  let failure: unknown = null;
+  const worker = async () => {
+    while (failure === null && next < moves.length) {
+      const m = moves[next++];
+      try {
+        await move(m);
+        moved += 1;
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PICK_UP_CONCURRENCY, moves.length) }, worker));
+  if (failure !== null) {
+    const reason = failure instanceof Error ? failure.message : "unknown error";
+    throw new Error(`moved ${moved} of ${moves.length} days, then ${reason}. Press it again to move the rest.`);
+  }
+  return moved;
+}
 
 export type McatTimerStore = {
   get(): ActiveMcatSession | null;
@@ -304,6 +339,22 @@ export function createMcatActions(deps: McatActionDeps) {
       await rpcMoveOccurrence(occurrenceId, newDate, localMidnightIso(newDate));
       // The moved day goes back to planned, so a timer on it stops there.
       detachTimer(occurrenceId);
+    },
+
+    /**
+     * "Pick up from today" (pick-up.ts): lays the remaining plan days out
+     * again from today with mcat_move_occurrence. Planned from the newest
+     * load, so pressing it again after a partial failure moves only what is
+     * left. A timer on a day that starts over stops there, as with Reschedule.
+     */
+    async pickUpFromToday(): Promise<McatPickUpResult> {
+      const pickUp = planMcatPickUp((deps.latestPlan?.() ?? snapshot).occurrences, today);
+      if (!pickUp) return null;
+      const moved = await moveDays(pickUp.moves, async (m) => {
+        await rpcMoveOccurrence(m.occurrenceId, m.to, localMidnightIso(m.to));
+        detachTimer(m.occurrenceId);
+      });
+      return { moved, startsOn: pickUp.startsOn, endsOn: pickUp.endsOn };
     },
 
     async dismissLogging(occurrenceId: string): Promise<void> {
